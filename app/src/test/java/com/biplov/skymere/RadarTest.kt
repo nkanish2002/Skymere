@@ -317,6 +317,12 @@ class RadarLayerTest {
         return row.any { it == RED }
     }
 
+    /** True when any pixel of the picture is [color], so a layer that should draw nothing can be checked over the whole view. */
+    private fun hasColor(b: android.graphics.Bitmap, color: Int): Boolean {
+        val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        return px.contains(color)
+    }
+
     /** Waits for the tile loader's threads, which run for real, while the main looper is kept turning. */
     private fun untilDrawn(what: String, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + 15_000
@@ -350,11 +356,15 @@ class RadarLayerTest {
         ui.onNodeWithText("Weather data by RainViewer").assertExists()
     }
 
-    /** Without an index nothing is drawn and nothing is offered, since frames are never invented (design 4.7). */
+    /** Without an index nothing is drawn and nothing is offered, since frames are never invented (design 4.7); with the flag off no index is ever built (design 2.2), so past zoom 7 the model-scale caption stays off as well. */
     @Test fun withoutAnIndexNothingIsDrawnOrOffered() {
         show(6, index = null)
         ui.onAllNodesWithText("Weather data by RainViewer").assertCountEquals(0)
         ui.onAllNodesWithContentDescription("Play the radar loop, tap to play").assertCountEquals(0)
         ui.onAllNodesWithText("Radar, 5 minutes ago").assertCountEquals(0)
+        // Past zoom 7 without an index: no caption over the view, and no tile ink although the fetch would answer.
+        show(11, index = null, tileBytes = { solidPng(RED) })
+        ui.onAllNodesWithText("Radar is model-scale here").assertCountEquals(0)
+        assertFalse("nothing is drawn", hasColor(shot(act!!.get() as ComponentActivity), RED))
     }
 }

@@ -262,7 +262,10 @@ fun RadarLayer(
             }
         }
 
-        Radar.caption(zoom, covered)?.let {
+        // The caption only while the radar is on: with the flag off no address is ever built, and without an index nothing is
+        // drawn, so neither says "model-scale" or "no radar here" over a map that carries no radar (design 4.7, 4.9).
+        val caption = if (Radar.enabled && index != null) Radar.caption(zoom, covered) else null
+        caption?.let {
             BasicText(it, Modifier.align(Alignment.TopCenter).padding(horizontal = 6.dp, vertical = 2.dp).background(paper), TextStyle(ink, 12.sp))
         }
         frame?.let {
