@@ -32,13 +32,19 @@ class TileCache(private val dir: File, private val fetch: (String) -> String = T
     private val lock = Any()
 
     /**
+     * Told of the status code of every answer the server gives — never for a tile served from memory or file, and
+     * never when the server could not be reached at all. The loader sets this to stop asking after a refusal
+     * (design 4.7) and to lift the stop once a fetch succeeds; one loader per cache.
+     */
+    var onAnswer: ((Int) -> Unit)? = null
+
+    /**
      * The bytes of column [x], row [y] at [zoom]: from memory or a file while fresh, else from the tile server.
      * Null when there is no tile to show. When the server cannot be reached or answers wrongly, the tile on hand
      * is shown even past its time, since an old map is better than none.
      */
     fun tile(zoom: Int, x: Int, y: Int): ByteArray? {
-        // A tile's file is named by its address, so tiles of a source that was switched away are never served.
-        val name = TileSource.url(zoom, x, y).replace(TileSource.PATTERN.substringBefore("{z}"), "").replace('/', '-')
+        val name = name(zoom, x, y)
         val file = File(dir, name)
         val t = now()
         val held = synchronized(lock) {
@@ -47,6 +53,7 @@ class TileCache(private val dir: File, private val fetch: (String) -> String = T
         }
         if (held != null && held.fresh(t)) return held.bytes
         val answer = try { Answer(fetch(TileSource.request(zoom, x, y, held?.etag, held?.modified))) } catch (e: IOException) { null }
+        answer?.let { onAnswer?.invoke(it.code) }
         val done = now()
         val kept = when {
             answer == null -> held
@@ -57,6 +64,19 @@ class TileCache(private val dir: File, private val fetch: (String) -> String = T
         if (answer != null && answer.keeps && kept !== held) synchronized(lock) { recent[name] = kept; write(file, kept); trim() }
         return kept.bytes
     }
+
+    /**
+     * The bytes on hand for a tile, fresh or stale, from memory or file alone — never asks the server. The loader
+     * serves these while the server has refused, so a tile on hand still draws with no request behind it.
+     */
+    fun held(zoom: Int, x: Int, y: Int): ByteArray? {
+        val name = name(zoom, x, y)
+        val file = File(dir, name)
+        return synchronized(lock) { recent[name]?.bytes } ?: if (file.isFile) read(file)?.bytes else null
+    }
+
+    /** A tile's file name from its address, so tiles of a source that was switched away are never served. */
+    private fun name(zoom: Int, x: Int, y: Int) = TileSource.url(zoom, x, y).replace(TileSource.PATTERN.substringBefore("{z}"), "").replace('/', '-')
 
     /** The time of the fetch, the time the tile stops being fresh, the validators, then the tile as it came. Never leaves half a file behind. */
     private fun write(to: File, k: Kept) {

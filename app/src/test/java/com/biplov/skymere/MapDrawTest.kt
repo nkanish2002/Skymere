@@ -115,13 +115,29 @@ class MapDrawTest {
         assertEquals("four tiles, asked once each", 4, server.asked.size)
     }
 
+    /** A server that refuses every request with 403 stops being asked: at most the two concurrent downloads reach it, the rest of the view draws what the cache holds with no request behind it, and the latch holds across loads of one session (S3 fix 2, design 4.7). */
+    @Test fun aRefusingServerIsAskedAtTwiceAtMostAndTheLatchHolds() {
+        val server = Server(); server.refuse = true
+        val loader = TileLoader(cache(server))
+        val first = runBlocking { loader.load(VIEW, ZOOM) }
+        assertTrue("the refusing server was asked at most twice, was ${server.asked.size}", server.asked.size in 1..2)
+        assertTrue("no tile is drawn", first.all { it.image == null })
+        val asked = server.asked.size
+        assertTrue("the latch holds across loads: no further request", runBlocking { loader.load(VIEW, ZOOM) }.all { it.image == null } && server.asked.size == asked)
+        val fresh = TileLoader(cache(server))
+        assertTrue("a new session asks again and is refused again", runBlocking { fresh.load(VIEW, ZOOM) }.all { it.image == null } && server.asked.size > asked)
+    }
+
     /** The tile server of the tests: it counts every request and answers with a picture, a body that is not one, or nothing at all. */
     private class Server(private val bad: Set<String> = emptySet(), private val colorByColumn: Boolean = false) {
-        val asked = ArrayList<String>()
+        // The two downloads run at once, so the count is kept safe for both of them.
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
         var down = false
+        var refuse = false
         fun get(request: String): String {
             val url = request.substringBefore('\n'); asked += url
             if (down) throw IOException("No route to host")
+            if (refuse) return "403\nCache-Control: no-store\n\n"
             if (url in bad) return "200\nCache-Control: public, max-age=3600\n\nThis body is not a tile."
             // Column 3 in red and the wrapped column 0 in blue, so a test can tell the columns apart by their place.
             val color = if (!colorByColumn || url.split('/').getOrNull(4) == "3") RED else BLUE

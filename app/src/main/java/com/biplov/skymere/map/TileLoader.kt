@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.floor
 import kotlin.math.min
 
@@ -18,7 +19,10 @@ import kotlin.math.min
  * where the one-fetch-at-a-time rule lives. Bytes that are not a picture are a missing tile, not a crash
  * (design 4.3): a 200 whose body is not a PNG is cache content the decoder reads as null. When the server cannot
  * be reached, [TileCache] hands back the stale tile it holds, and that is drawn as it is. Nothing here throws: a
- * tile that cannot be had comes back with a null picture, and the map draws its placeholder there.
+ * tile that cannot be had comes back with a null picture, and the map draws its placeholder there. When the server
+ * refuses — 403, 429 or 500 — design 4.7 stops the asking: a latch holds, the rest of the view is served what the
+ * cache holds, stale or a placeholder, and a load that fetched successfully lifts the latch for the next one; a new
+ * [TileLoader] is a new session with no latch.
  */
 class TileLoader(private val cache: TileCache, private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(DOWNLOADS)) {
     /** One tile of a view as the map draws it: the picture, or null when the tile is missing, damaged, or not yet loaded. */
@@ -29,6 +33,23 @@ class TileLoader(private val cache: TileCache, private val io: CoroutineDispatch
 
     /** The locks of the tiles being fetched now, so that however many loads ask, one tile is fetched once at a time. */
     private val locks = ConcurrentHashMap<Key, Any>()
+
+    /**
+     * The refusal latch of design 4.7: set when the server answers 403, 429 or 500, and while it is set no tile is
+     * fetched again — the tiles are served what the cache holds, stale or nothing. It lifts when a fetch succeeds,
+     * and a new [TileLoader] is a new session with no latch.
+     */
+    @Volatile private var refused = false
+
+    /** Set when a fetch has succeeded since the last load ended, which lifts the latch for the next one. */
+    private val fetched = AtomicBoolean(false)
+
+    init {
+        cache.onAnswer = { code -> when (code) {
+            403, 429, 500 -> refused = true
+            200, 304 -> fetched.set(true)
+        } }
+    }
 
     /**
      * The tiles a view covers at [zoom], the north row first and the west column first as [Geo.tilesCovering]
@@ -70,19 +91,27 @@ class TileLoader(private val cache: TileCache, private val io: CoroutineDispatch
     /** The [tiles] named, as pictures, however they were found. This is the half [MapCanvas] calls after showing its placeholders. */
     suspend fun load(tiles: List<TileXY>, zoom: Int): List<Tile> {
         val z = zoom.coerceIn(0, TileSource.MAX_ZOOM)
-        return coroutineScope { tiles.map { t -> async(io) { Tile(t.x, t.y, picture(t.x, t.y, z)) } }.awaitAll() }
+        val out = coroutineScope { tiles.map { t -> async(io) { Tile(t.x, t.y, picture(t.x, t.y, z)) } }.awaitAll() }
+        // A load that fetched successfully lifts the refusal latch for the next one; a load served nothing leaves it (design 4.7).
+        if (fetched.getAndSet(false)) refused = false
+        return out
     }
 
     /**
      * One tile's bytes, fetched at most once at a time however many loads ask for it, then decoded. The lock is
      * held across the blocking [TileCache.tile], so the second asker waits and is then served from the cache's
      * memory rather than over the network; when the fetch failed, the asker tries once itself, which is the cache
-     * failing again, not a retry loop.
+     * failing again, not a retry loop. While the refusal latch is set, no fetch happens and the cache's held bytes,
+     * if it holds any, are decoded instead (design 4.7).
      */
     private suspend fun picture(x: Int, y: Int, zoom: Int): Bitmap? = try {
-        val held = locks.computeIfAbsent(Key(zoom, x, y)) { Any() }
-        val bytes = synchronized(held) { try { cache.tile(zoom, x, y) } catch (e: Exception) { null } }
-        decode(bytes)
+        if (refused) {
+            decode(cache.held(zoom, x, y))
+        } else {
+            val held = locks.computeIfAbsent(Key(zoom, x, y)) { Any() }
+            val bytes = synchronized(held) { try { cache.tile(zoom, x, y) } catch (e: Exception) { null } }
+            decode(bytes)
+        }
     } catch (e: Exception) { null }
 
     /** Bytes as a picture, or null when they are not one: a body that is not a PNG is a missing tile (design 4.3). */
