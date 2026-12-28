@@ -61,7 +61,12 @@ private val PLACEHOLDER = Color(0xFFDDDDDD)
  * draws from the camera can follow it. A drag pans it, a pinch zooms it about the place under the middle of the
  * fingers, and a double tap zooms in by one level about the place tapped; every move is cut back to the zoom
  * limits with the anchor kept still and then kept on the map by [Camera.clamped]. The tiles themselves are
- * still placed by [view] and [zoom] as S3 places them, until a later segment draws them from the camera.
+ * still placed by [view] and [zoom] as S3 places them, until a later segment draws them from the camera. The
+ * camera is keyed on the view and the zoom (S8 keying note), so a new view or a new zoom opens a fresh camera on
+ * it and the map never carries a stale centre into a different view.
+ *
+ * TODO(S4-follow): the view-edge clamp belongs to the draw-from-camera segment — today a zoom-out anchored at the
+ * map edge pins the centre, and the centre stays pinned there until that segment draws the tiles from the camera.
  */
 @Composable
 fun MapCanvas(
@@ -75,14 +80,19 @@ fun MapCanvas(
     val z = zoom.coerceIn(0, TileSource.MAX_ZOOM)
     val loader = remember(cache) { TileLoader(cache) }
     var tiles by remember(view, z) { mutableStateOf<List<TileLoader.Tile>>(emptyList()) }
+    // Whether not one tile of the view could be fetched (design 4.7): the loading grid gives way to one line on a
+    // plain background, while the layers over the map and the credit go on.
+    var tilesFailed by remember(view, z) { mutableStateOf(false) }
     LaunchedEffect(view, z, loader) {
         // The placeholders first, so the loading grid shows while the tiles are fetched.
         val wanted = loader.tilesFor(view, z)
-        tiles = wanted.map { TileLoader.Tile(it.x, it.y, null) }
+        tiles = wanted.map { TileLoader.Tile(it.x, it.y, null) }; tilesFailed = false
         tiles = loader.load(wanted, z)
+        tilesFailed = tiles.isNotEmpty() && tiles.all { it.image == null }
     }
     // The camera is plain state (design 4.5), read and written in the gesture itself so no move is lost between frames.
-    val camera = remember { mutableStateOf(openingCamera(view, z)) }
+    // Keyed on the view and the zoom (S8 keying note), so a new view or zoom opens a fresh camera on it.
+    val camera = remember(view, z) { mutableStateOf(openingCamera(view, z)) }
     val report by rememberUpdatedState(onCamera)
     fun move(next: Camera) { val kept = next.clamped(); if (kept != camera.value) { camera.value = kept; report(kept) } }
     val gestures = Modifier
@@ -113,7 +123,9 @@ fun MapCanvas(
                 val top = (t.y - first.y).toFloat() * TileLoader.TILE_PX
                 val image = t.image
                 if (image == null) {
-                    drawRect(PLACEHOLDER, topLeft = Offset(left, top), size = Size(side, side))
+                    // A tile that is not loaded stands in as a pale square, unless none of them could be had at all
+                    // (design 4.7): then the plain background shows through, with one line over it below.
+                    if (!tilesFailed) drawRect(PLACEHOLDER, topLeft = Offset(left, top), size = Size(side, side))
                 } else {
                     // Unscaled and hard-edged, as the app's rule for pictures asks (design 4.5).
                     translate(left, top) {
@@ -121,6 +133,11 @@ fun MapCanvas(
                     }
                 }
             }
+        }
+        // The one line of design 4.7 when the tile server cannot be had: the layers over the map go on, and the
+        // credit stays, so this says only what it must.
+        if (tilesFailed) {
+            BasicText("Map tiles did not load", Modifier.align(Alignment.Center).padding(8.dp), TextStyle(Color.Black, 12.sp))
         }
         BasicText(
             CREDIT,

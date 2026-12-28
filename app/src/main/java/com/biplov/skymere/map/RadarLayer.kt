@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.provider.Settings
+import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -193,6 +194,9 @@ fun RadarLayer(
     animated: Boolean? = null,
     now: Long = System.currentTimeMillis(),
 ) {
+    // The flag gate of design 2.2, seconded: with MAP_RADAR off nothing radar-shaped is ever composed — not the
+    // caption, not the controls, not the credit — whatever index or tiles are handed in.
+    if (!Radar.enabled) return
     val grey = LocalGrey.current
     val paper = if (grey) Color(0xFFF0F0F0) else Color(0xFFF3F0E8)
     val ink = if (grey) Color(0xFF2B2B2B) else Color(0xFF23303A)
@@ -218,9 +222,14 @@ fun RadarLayer(
     // The tiles of the frame showing, fetched and decoded off the interface thread; past zoom 7 or with the flag off there are none to fetch (design 4.9).
     var loaded by remember(view, zoom, frame?.path, index) { mutableStateOf(emptyList<Pair<TileXY, Bitmap?>>()) }
     LaunchedEffect(view, zoom, frame, index, tiles) {
-        val wanted = Radar.tilesFor(view, zoom)
+        // The ask is capped (S7 review note 2, design 4.9's budget): a city view asks for one tile and a straddling
+        // one up to four, and a wide view drops the rest past the cap and counts them, instead of a thousand
+        // requests in one go against the server's hundred-a-minute limit.
+        val load = Radar.tilesForLoad(view, zoom)
+        val wanted = load?.tiles
         val current = frame; val host = index
         if (wanted == null || current == null || host == null) { loaded = emptyList(); return@LaunchedEffect }
+        if (load.dropped > 0) Log.w("Skymere", "Radar dropped ${load.dropped} tiles past the cap for a view this wide")
         loaded = withContext(Dispatchers.IO) {
             wanted.map { t ->
                 val bytes = Radar.tileUrl(host, current, radarZoom, t.x, t.y)?.let { tiles.tile(it) }
@@ -262,9 +271,10 @@ fun RadarLayer(
             }
         }
 
-        // The caption only while the radar is on: with the flag off no address is ever built, and without an index nothing is
-        // drawn, so neither says "model-scale" or "no radar here" over a map that carries no radar (design 4.7, 4.9).
-        val caption = if (Radar.enabled && index != null) Radar.caption(zoom, covered) else null
+        // The caption only while the radar is on: with the flag off no address is ever built, and without an index
+        // or a frame nothing is drawn, so neither says "model-scale" or "no radar here" over a map that carries no
+        // radar (design 4.7, 4.9). A zero-frame index is the S7 review note 3: it shows no caption either.
+        val caption = if (Radar.enabled && index != null && frames.isNotEmpty()) Radar.caption(zoom, covered) else null
         caption?.let {
             BasicText(it, Modifier.align(Alignment.TopCenter).padding(horizontal = 6.dp, vertical = 2.dp).background(paper), TextStyle(ink, 12.sp))
         }
@@ -272,8 +282,10 @@ fun RadarLayer(
             BasicText(Radar.ageText(it, now), Modifier.align(Alignment.BottomStart).padding(start = 6.dp, end = 6.dp, bottom = 26.dp).background(paper), TextStyle(ink, 11.sp))
         }
         if (frames.isNotEmpty()) {
-            // The frame scrubber beside the play control; with the animations off the newest frame stands still and there is nothing to play (design 4.9).
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The frame scrubber beside the play control; with the animations off the newest frame stands still and
+            // there is nothing to play (design 4.9). S8 keeps the band above the attribution strip at the bottom of
+            // the page — the OSM credit bottom right, the RainViewer credit above it — so neither rides under it.
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (animations) {
                     BasicText(
                         if (playing) "Pause" else "Play",
@@ -284,14 +296,15 @@ fun RadarLayer(
                 RadarScrubber(frames.size, selected, ink, { play.select(it); selected = play.selected }, Modifier.weight(1f))
             }
         }
-        if (frames.isNotEmpty()) RadarCredit(onCredit, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).background(paper))
+        // The credit of the terms (design 4.8, watchpoint 3), above the OSM credit line at the bottom right (S8).
+        if (frames.isNotEmpty()) RadarCredit(onCredit, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 26.dp).background(paper))
     }
 }
 
 /**
  * The frame scrubber: a drag or a tap picks the frame, as the hour bar of S6 does, and it is described for the
- * screen reader with the frame it stands on (watchpoint 11). S8 places it where the layer choices and the hour
- * bar sit; this is the control it shares that position with.
+ * screen reader with the frame it stands on (watchpoint 11). S8 places it in the band above the attribution strip
+ * at the bottom of the map, clear of the credits on either side; this is the control it shares that position with.
  */
 @Composable
 fun RadarScrubber(count: Int, selected: Int, ink: Color, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {

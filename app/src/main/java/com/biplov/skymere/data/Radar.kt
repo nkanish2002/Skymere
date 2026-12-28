@@ -27,6 +27,9 @@ data class RadarIndex(val host: String, val generated: Long, val past: List<Rada
     val latest: RadarFrame? get() = frames.maxByOrNull { it.time }
 }
 
+/** The frames to load for one refresh, and how many were dropped past the cap (S7 review note 2). */
+data class TileLoad(val tiles: List<TileXY>, val dropped: Int)
+
 /**
  * The rain and snow radar from RainViewer's public weather-maps API, on personal-use terms (design 2.2 and
  * watchpoint 3): no key anywhere, the past two hours in steps of 10 minutes and the nowcast, one colour scheme,
@@ -58,6 +61,13 @@ object Radar {
     const val SCHEME = 2
     /** The index is asked for again when it is this old, by the [Pacing] rule on its generated time (design 4.9). */
     const val FRESH = 10 * 60_000L
+    /**
+     * How many tiles one refresh may ask for (S7 review note 2): design 4.9 budgets at most four for a view — a
+     * city view is one, a straddling one up to four — and [MAX_LOAD] is the hard ceiling that covers a straddling
+     * city view with room to spare and only bites wide views: a world view at zoom 5 would ask 1024 tiles in one
+     * go, and they drop and count instead of going out as a thousand requests.
+     */
+    const val MAX_LOAD = 16
 
     /** Whether this build carries the radar layer at all: [BuildConfig.MAP_RADAR], true on this personal fork. */
     val enabled: Boolean get() = BuildConfig.MAP_RADAR
@@ -130,6 +140,16 @@ object Radar {
     fun tilesFor(view: Bounds, zoom: Int, on: Boolean = enabled): List<TileXY>? {
         if (!on || zoom < 0) return null
         return Geo.tilesCovering(view, zoomFor(zoom))
+    }
+
+    /**
+     * [tilesFor] cut to [MAX_LOAD] tiles for one refresh, with the count of the tiles dropped past the cap, so the
+     * loader can log the drop instead of asking for a thousand tiles in one go (S7 review note 2, design 4.9's
+     * budget). Null as [tilesFor] is null — the flag off, or a negative zoom.
+     */
+    fun tilesForLoad(view: Bounds, zoom: Int, on: Boolean = enabled): TileLoad? {
+        val all = tilesFor(view, zoom, on) ?: return null
+        return TileLoad(all.take(MAX_LOAD), (all.size - MAX_LOAD).coerceAtLeast(0))
     }
 
     /** The one coverage tile of [view], at the radar's own zoom [zoomFor]: the tile at its middle, or null as [tilesFor] is null. */

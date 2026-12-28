@@ -32,7 +32,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.biplov.skymere.WeatherModel
 import com.biplov.skymere.art.Look
 import com.biplov.skymere.data.Place.Companion.NOWHERE
+import com.biplov.skymere.data.Radar
 import com.biplov.skymere.data.sceneOf
+import com.biplov.skymere.map.MapPage
+import com.biplov.skymere.map.TileCache
 import com.biplov.skymere.notice.WeatherNotice
 import com.biplov.skymere.scene.Palette
 import com.biplov.skymere.scene.Sample
@@ -63,9 +66,9 @@ fun hourNow(model: WeatherModel): Double = (model.current?.let(model::forecast)?
 /** The welcome page: not there, for someone new, or seen again from the settings. */
 private enum class Guide { NONE, FIRST, AGAIN }
 
-/** The scene, with the city list dropping down over it when asked for. [launch] is there when Android's launch screen has to be taken over. */
+/** The scene, with the city list dropping down over it when asked for. [launch] is there when Android's launch screen has to be taken over. [mapOpen] is the map page over the scene (row S8), closed by [onMapOpen]; [mapCache] and [mapFetchIndex] are the map's injectable tile cache and radar-index answer, for tests that never open the network. */
 @Composable
-fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null) = CompositionLocalProvider(LocalGrey provides model.settings.grey) { Box(Modifier.fillMaxSize()) { // without this box a page that is taken away stays on the screen until something else moves
+fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null, mapOpen: Boolean = false, onMapOpen: (Boolean) -> Unit = {}, mapCache: TileCache? = null, mapFetchIndex: (() -> String?)? = null) = CompositionLocalProvider(LocalGrey provides model.settings.grey) { Box(Modifier.fillMaxSize()) { // without this box a page that is taken away stays on the screen until something else moves
     val grey = model.settings.grey
     var guide by rememberSaveable { mutableStateOf(if (model.greeting) Guide.FIRST else Guide.NONE) }; var leaving by rememberSaveable { mutableStateOf(false) }; val lake = guide != Guide.NONE && !leaving
     val new = remember { guide == Guide.FIRST }; var curtain by remember { mutableStateOf(launch != null) }; var painted by remember { mutableStateOf(false) }
@@ -109,6 +112,8 @@ fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null) =
     fun heard() { news = false; model.toldNews() }
     fun choose(n: Int) { choice = if (n == 0) null else model.visit.toLong() to days[n].date.toEpochDay() }
     BackHandler(!open && !scenes && (lift.open || chosen > 0)) { if (lift.open) lift.show(false) else { choose(0); motion.glideTo(hourNow(model)) } }
+    // The map is a page of its own (row S8): back closes it, ahead of the lifts and the menus below it.
+    BackHandler(mapOpen) { onMapOpen(false) }
     // Asked only here, when somebody taps it. Whatever the answer, a city is found: a refusal just means a rougher guess.
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.find() }
     fun leave() { leaving = true; model.welcomed() }
@@ -125,10 +130,10 @@ fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null) =
     LaunchedEffect(Unit) { if (!new) delay(1200); while (curtain || motion.busy) delay(100); for (step in 1..2) { rehearsal = step; delay(100) }; rehearsal = 0; delay(100); ready = true }
     // The open city in each of its scenes, for the card and the page that offer them.
     val four = if (model.current != null && (scenes || carded || covers && (news || sheeted))) remember(place.copy(scene = 0), forecast, today, chosen, hot) { List(Look.SCENES) { Wallpapers.bare(sceneOf(place.copy(scene = it), forecast, model.now, days.getOrNull(chosen)?.at, hot)) } } else emptyList()
-    // What the settings cover is out of reach for screen readers too.
-    BoxWithConstraints(Modifier.fillMaxSize().then(if (setup || news) Modifier.clearAndSetSemantics {} else Modifier)) {
+    // What the settings or the map cover is out of reach for screen readers too.
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (setup || news || mapOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
         var sceneLayout by remember { mutableStateOf<SceneLayout?>(null) }
-        SceneScreen(model, place, shown, motion, open, opened, raised, remember(days, chosen, ready, model.visit) { Week(days, chosen, lift, ready, ::choose) }, hidden, updates?.news == true, { if (open) close(); scenes = false; setup = true }, { name = it }, guide != Guide.NONE, { sceneLayout = it }, { painted = true }) { scenes = false; if (open) close() else open = true }
+        SceneScreen(model, place, shown, motion, open, opened, raised, remember(days, chosen, ready, model.visit) { Week(days, chosen, lift, ready, ::choose) }, hidden || mapOpen, updates?.news == true, { if (open) close(); scenes = false; setup = true }, { name = it }, guide != Guide.NONE, { sceneLayout = it }, { painted = true }) { scenes = false; if (open) close() else open = true }
         if (guide != Guide.NONE) Welcome(sceneLayout, motion, !leaving, curtain, guide == Guide.AGAIN,
             { if (context.checkSelfPermission(ACCESS_COARSE_LOCATION) == PERMISSION_GRANTED) { leave(); model.find() } else askFirst.launch(ACCESS_COARSE_LOCATION) }, { leave(); seek = true },
             { val first = guide == Guide.FIRST; leave(); if (first) model.find() }) { guide = Guide.NONE; leaving = false; if (seek) open = true }
@@ -151,8 +156,11 @@ fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null) =
         if (scenes) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { scenes = false } }.clearAndSetSemantics {})
         if ((scenes || carded) && four.isNotEmpty()) ChangeScene(four, place.scene, remember { motion.target }, grey, inksOf(motion, grey), maxHeight < 480.dp, { card.value }, { if (scenes) model.showScene(it) }) { scenes = false }
     }
+    // The map as a page over the scene (design 4.6, row S8): the scene's own place and hour in, back closes it, and
+    // the city-menu row that opens it (S9, ui/CityMenu.kt) sets the state through [onMapOpen].
+    if (mapOpen) MapPage(place, motion.nearestHour, { context.web("https://www.openstreetmap.org/copyright") }, { context.web(Radar.LINK) }, { context.web("https://open-meteo.com/") }, cache = mapCache, fetchIndex = mapFetchIndex, currentHour = { motion.nearestHour })
     if (setup || paged) SettingsPage(model, updates, inksOf(motion, grey), setup, { page.value }, { setup = false; guide = Guide.AGAIN; leaving = false }, { lift.show(false); tell(); setup = false }) { setup = false }
-    val settled = !curtain && guide == Guide.NONE && !model.greeting; val clear = settled && !open && !there && !scenes && !carded && !setup && !paged && !lift.open && !news && !sheeted
+    val settled = !curtain && guide == Guide.NONE && !model.greeting; val clear = settled && !open && !there && !scenes && !carded && !setup && !paged && !lift.open && !news && !sheeted && !mapOpen
     if (clear && model.news) LaunchedEffect(Unit) { delay(900); tell() }
     if (news || sheeted) { val inks = inksOf(motion, grey); val at = remember { motion.target }
         if (covers) WhatsNew(model, inks, told, four, at, news, { sheet.value }, ::heard)
