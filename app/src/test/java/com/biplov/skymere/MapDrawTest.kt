@@ -38,9 +38,9 @@ class MapDrawTest {
     @After fun close() { act?.pause()?.stop()?.destroy(); act = null }
 
     private fun cache(server: Server = Server(), clock: () -> Long = { System.currentTimeMillis() }) = TileCache(Files.createTempDirectory("mapdraw").toFile(), server::get, clock)
-    private fun map(cache: TileCache, onCredit: () -> Unit = {}): ComponentActivity {
+    private fun map(cache: TileCache, view: Bounds = VIEW, zoom: Int = ZOOM, onCredit: () -> Unit = {}): ComponentActivity {
         val s = Robolectric.buildActivity(ComponentActivity::class.java).setup(); act = s; val a = s.get()
-        a.setContent { tick; MapCanvas(VIEW, ZOOM, cache, onCredit = onCredit) }; ui.waitForIdle(); return a
+        a.setContent { tick; MapCanvas(view, zoom, cache, onCredit = onCredit) }; ui.waitForIdle(); return a
     }
     /** The picture of the screen, drawn the way [save] in [ScreenTest] draws it. */
     private fun shot(a: ComponentActivity): Bitmap {
@@ -104,25 +104,41 @@ class MapDrawTest {
         assertEquals("a view south of its north covers nothing", 0, loader.tilesFor(Bounds(10.0, 45.0, 0.0, 1.0), 4).size)
     }
 
+    /** A view across the antimeridian draws both wrapped columns on the canvas, each column in its own place and not one of them off it (S3 fix 1). */
+    @Test fun aViewAcrossTheAntimeridianDrawsBothWrappedColumns() {
+        val server = Server(colorByColumn = true); val a = map(cache(server), view = CROSSING)
+        // Column 3 (red) sits at the canvas left, the wrapped column 0 (blue) beside it, each row below the other.
+        until("the wrapped columns in their places") {
+            val b = shot(a)
+            b.getPixel(128, 128) == RED && b.getPixel(128, 384) == RED && b.getPixel(384, 128) == BLUE && b.getPixel(384, 384) == BLUE
+        }
+        assertEquals("four tiles, asked once each", 4, server.asked.size)
+    }
+
     /** The tile server of the tests: it counts every request and answers with a picture, a body that is not one, or nothing at all. */
-    private class Server(private val bad: Set<String> = emptySet()) {
+    private class Server(private val bad: Set<String> = emptySet(), private val colorByColumn: Boolean = false) {
         val asked = ArrayList<String>()
         var down = false
         fun get(request: String): String {
             val url = request.substringBefore('\n'); asked += url
             if (down) throw IOException("No route to host")
             if (url in bad) return "200\nCache-Control: public, max-age=3600\n\nThis body is not a tile."
-            return "200\nCache-Control: public, max-age=3600\n\n" + png(RED)
+            // Column 3 in red and the wrapped column 0 in blue, so a test can tell the columns apart by their place.
+            val color = if (!colorByColumn || url.split('/').getOrNull(4) == "3") RED else BLUE
+            return "200\nCache-Control: public, max-age=3600\n\n" + png(color)
         }
     }
 
     private companion object {
         const val ZOOM = 2
         const val RED = 0xFFCC3344.toInt()
+        const val BLUE = 0xFF3366CC.toInt()
         const val PLACEHOLDER = 0xFFDDDDDD.toInt()
         const val START = 1_700_000_000_000L
         /** The six tiles of [VIEW], north row first: (1,1) to (3,2) at zoom 2, each edge just inside its tile so no rounding pulls in a seventh. */
         val VIEW = Bounds(Geo.unproject(0.0, 1.001, ZOOM).lat, Geo.unproject(0.0, 2.999, ZOOM).lat, Geo.unproject(1.001, 0.0, ZOOM).lon, Geo.unproject(3.999, 0.0, ZOOM).lon)
+        /** A view across the antimeridian, from 170 east to 170 west: two tile columns at zoom 2, the second wrapped (S3 fix 1). */
+        val CROSSING = Bounds(20.0, -20.0, 170.0, -170.0)
         /** The middle of each tile's place on the phone screen: the tiles run (0,0) to (512,256) at 256 pixels a side. */
         val CENTERS = listOf(128 to 128, 384 to 128, 640 to 128, 128 to 384, 384 to 384, 640 to 384)
 

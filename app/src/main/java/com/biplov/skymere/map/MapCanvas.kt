@@ -73,7 +73,8 @@ fun MapCanvas(
             val first = Geo.tileOf(view.north, view.west, z)
             val side = TileLoader.TILE_PX.toFloat()
             for (t in tiles) {
-                val left = (t.x - first.x).toFloat() * TileLoader.TILE_PX
+                // Columns wrap at the antimeridian: a view across 180 degrees draws the far column beside the near one, not off the canvas (S3 fix 1).
+                val left = Math.floorMod(t.x - first.x, Geo.tilesPerSide(z)).toFloat() * TileLoader.TILE_PX
                 val top = (t.y - first.y).toFloat() * TileLoader.TILE_PX
                 val image = t.image
                 if (image == null) {
