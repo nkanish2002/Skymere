@@ -1,0 +1,120 @@
+package com.biplov.skymere.map
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.DateTimeException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * Tiles kept in memory and as files under the app's cache directory, so that a tile on screen is asked for once
+ * while the server says it is fresh. Past that time it is asked for again with the validators of the earlier
+ * answer, and an answer of 304 keeps the tile. When the server says nothing about how long a tile stays fresh, it
+ * is kept for 7 days, the least the tile policy allows. Only tiles that were on screen are kept, since the policy
+ * forbids fetching ahead. The calls block, as the fetch does, so the map's loader calls from its own thread, and
+ * the trimming of the files runs on the thread that stored the tile which crossed the limit.
+ */
+class TileCache(private val dir: File, private val fetch: (String) -> String = TileSource::fetch, private val now: () -> Long = System::currentTimeMillis, private val memory: Int = MEMORY, private val limit: Long = LIMIT) {
+    /** A tile with what is known about how long it stays fresh and how to ask whether it changed. */
+    private class Kept(val bytes: ByteArray, val etag: String?, val modified: String?, val fetched: Long, val until: Long) {
+        val life: Long get() = until - fetched
+        fun fresh(t: Long) = t < until
+    }
+
+    /** The tiles lately on screen, the least recently used first to go. The drawing decodes them elsewhere. */
+    private val recent = object : LinkedHashMap<String, Kept>(16, 0.75f, true) { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Kept>) = size > memory }
+    private val lock = Any()
+
+    /**
+     * The bytes of column [x], row [y] at [zoom]: from memory or a file while fresh, else from the tile server.
+     * Null when there is no tile to show. When the server cannot be reached or answers wrongly, the tile on hand
+     * is shown even past its time, since an old map is better than none.
+     */
+    fun tile(zoom: Int, x: Int, y: Int): ByteArray? {
+        // A tile's file is named by its address, so tiles of a source that was switched away are never served.
+        val name = TileSource.url(zoom, x, y).replace(TileSource.PATTERN.substringBefore("{z}"), "").replace('/', '-')
+        val file = File(dir, name)
+        val t = now()
+        val held = synchronized(lock) {
+            recent[name]?.takeIf { it.fresh(t) }?.let { return it.bytes }
+            recent[name] ?: if (file.isFile) read(file)?.also { recent[name] = it } else null
+        }
+        if (held != null && held.fresh(t)) return held.bytes
+        val answer = try { Answer(fetch(TileSource.request(zoom, x, y, held?.etag, held?.modified))) } catch (e: IOException) { null }
+        val done = now()
+        val kept = when {
+            answer == null -> held
+            answer.code == 304 && held != null -> Kept(held.bytes, answer.etag ?: held.etag, answer.modified ?: held.modified, done, done + (answer.life(done) ?: held.life.takeIf { it > 0 } ?: WEEK))
+            answer.code == 200 && answer.body.isNotEmpty() -> Kept(answer.body, answer.etag, answer.modified, done, done + (answer.life(done) ?: WEEK))
+            else -> held
+        } ?: return null
+        if (answer != null && answer.keeps && kept !== held) synchronized(lock) { recent[name] = kept; write(file, kept); trim() }
+        return kept.bytes
+    }
+
+    /** The time of the fetch, the time the tile stops being fresh, the validators, then the tile as it came. Never leaves half a file behind. */
+    private fun write(to: File, k: Kept) {
+        val part = File(dir, to.name + ".part")
+        try {
+            dir.mkdirs()
+            part.writeBytes("${k.fetched}\n${k.until}\n${k.etag ?: ""}\n${k.modified ?: ""}\n".toByteArray(Charsets.ISO_8859_1) + k.bytes)
+            Files.move(part.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) { part.delete() } // A full disk only means the tile is kept in memory alone
+    }
+
+    /** A damaged file counts as missing. */
+    private fun read(from: File): Kept? = try {
+        val l = String(from.readBytes(), Charsets.ISO_8859_1).split("\n", limit = 5)
+        Kept(l[4].toByteArray(Charsets.ISO_8859_1), l[2].ifEmpty { null }, l[3].ifEmpty { null }, l[0].toLong(), l[1].toLong())
+    } catch (e: IOException) { null } catch (e: RuntimeException) { null }
+
+    /** Drops the oldest tiles first once the files grow past [limit]. The system may clear the directory when space is short, which only costs a reload. */
+    private fun trim() {
+        val all = dir.listFiles() ?: return
+        var size = all.sumOf { it.length() }
+        if (size <= limit) return
+        for (f in all.sortedBy { it.lastModified() }) { val length = f.length(); if (f.delete()) size -= length; if (size <= limit) break }
+    }
+
+    companion object {
+        /** How many tiles stay in memory, of 20 to 40 KB each, before the drawing decodes them. */
+        const val MEMORY = 40
+        /** The most the tile files take together. */
+        const val LIMIT = 60L shl 20
+        /** How long a tile stays fresh when the server does not say: 7 days, the least the tile policy allows. */
+        const val WEEK = 7 * 24 * 3_600_000L
+    }
+}
+
+/** One answer of the tile server, read from the text the fetcher returned, in the form [TileSource.fetch] describes. A text that is not such an answer is an [IOException]. */
+private class Answer(text: String) {
+    val code: Int
+    val body: ByteArray
+    private val headers: Map<String, String>
+
+    init {
+        val cut = text.indexOf("\n\n")
+        val l = (if (cut < 0) text else text.substring(0, cut)).split('\n')
+        code = l[0].toIntOrNull() ?: throw IOException("Not an answer of the tile server")
+        headers = l.drop(1).filter { it.contains(": ") }.associate { it.substringBefore(": ").lowercase(Locale.ROOT) to it.substringAfter(": ") }
+        body = (if (cut < 0) "" else text.substring(cut + 2)).toByteArray(Charsets.ISO_8859_1)
+    }
+
+    /** The tag and the time of change that the server gave, for the next request. */
+    val etag: String? get() = headers["etag"]
+    val modified: String? get() = headers["last-modified"]
+    /** False when the server forbids keeping the tile. */
+    val keeps: Boolean get() = headers["cache-control"]?.contains("no-store") != true
+
+    /** How long the server says the tile stays fresh, from `max-age` or else `Expires`, or null when it says nothing. */
+    fun life(now: Long): Long? {
+        headers["cache-control"]?.let { AGE.find(it)?.let { m -> return m.groupValues[1].toLong() * 1000 } }
+        headers["expires"]?.let { try { return ZonedDateTime.parse(it, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now } catch (e: DateTimeException) { } }
+        return null
+    }
+
+    private companion object { val AGE = Regex("(?<![a-z])max-age=\"?(\\d+)") }
+}
