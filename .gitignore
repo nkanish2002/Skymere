@@ -44,4 +44,6 @@ desktop.ini
 !/THIRD_PARTY_NOTICES.md
 !/.github/PULL_REQUEST_TEMPLATE.md
 !/docs/RELEASING.md
+!/docs/plan/
+!/docs/plan/*.md
 !/docs/media/
