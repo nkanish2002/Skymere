@@ -153,7 +153,7 @@ fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null, m
             Box(Modifier.offset(name.right.toDp() + PILL_END + APART, (name.top.toDp() - PILL_Y).coerceAtLeast(0.dp)).size(name.height.toDp() + PILL_Y * 2) // and so does the gear's circle
                 .clickable(remember { MutableInteractionSource() }, null) { close(); setup = true }.clearAndSetSemantics {})
             Box(Modifier.fillMaxSize().padding(start = left, top = below, end = left, bottom = WindowInsets.safeDrawing.getBottom(this).toDp() + 12.dp)) {
-                CityMenu(model, inks, open, opened, editing, { editing = it }, seek = seek, onScene = { close(); lift.show(false); scenes = true }, onNear = { if (context.checkSelfPermission(ACCESS_COARSE_LOCATION) == PERMISSION_GRANTED) model.find() else ask.launch(ACCESS_COARSE_LOCATION) }) { model.open(it) }
+                CityMenu(model, inks, open, opened, editing, { editing = it }, seek = seek, onScene = { close(); lift.show(false); scenes = true }, onMap = { close(); onMapOpen(true) }, onNear = { if (context.checkSelfPermission(ACCESS_COARSE_LOCATION) == PERMISSION_GRANTED) model.find() else ask.launch(ACCESS_COARSE_LOCATION) }) { model.open(it) }
             }
         }
         if (scenes) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { scenes = false } }.clearAndSetSemantics {})

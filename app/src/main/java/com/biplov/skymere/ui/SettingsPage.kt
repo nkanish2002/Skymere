@@ -266,6 +266,7 @@ private fun Credits(inks: Inks4) {
     Label("What leaves your phone", inks); Card(inks) {
         note("The weather", "Open-Meteo receives your searches and the position of your cities. Widgets and the live wallpaper ask about once an hour, also while the app is closed.")
         Divide(inks); note("The city you are in", "Only if you allow it, your location is used, rounded to about a kilometre, and Android's address service turns it into a name. Otherwise GeoJS is asked which city your internet connection is in.")
+        Divide(inks); note("The map", "When you open the map, OpenStreetMap's tile server receives which parts of the map you look at, as tile numbers. Open-Meteo receives points around the part of the map on screen. With the radar layer on, RainViewer's tile server receives the same tile numbers. Tiles stay in the app's cache.")
         Divide(inks); note("New versions", "GitHub is asked once a day whether there is a newer Skymere, unless you switch that off. With notifications on, also while the app is closed.")
         Divide(inks); note("Nothing else", "No ads, no sign-ups, no tracking.", "$HOME/blob/main/PRIVACY.md")
     }
@@ -278,6 +279,10 @@ private fun Credits(inks: Inks4) {
         Divide(inks); note("Copernicus Atmosphere Monitoring Service", "Air quality from the CAMS ENSEMBLE data provider, by way of Open-Meteo.com", "https://atmosphere.copernicus.eu/")
         Divide(inks); note("GeoNames", "Place names, CC BY 4.0", "https://www.geonames.org/")
         Divide(inks); note("GeoJS", "City of an internet connection", "https://www.geojs.io/")
+    }
+    Label("Map", inks); Card(inks) { // the map is drawn in the app on OpenStreetMap's raster tiles (design 3.2), so no map library is credited here (design 4.8)
+        note("OpenStreetMap", "Map tiles and map data, © OpenStreetMap contributors, under the Open Database License", "https://www.openstreetmap.org/copyright")
+        Divide(inks); note("RainViewer", "Radar images of the past two hours, personal and educational use", "https://www.rainviewer.com/")
     }
     Label("Font and libraries", inks); Card(inks) {
         note("Instrument Sans", "SIL Open Font License 1.1. Copyright 2022 The Instrument Sans Project Authors", "https://github.com/Instrument/instrument-sans")
