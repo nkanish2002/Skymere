@@ -16,6 +16,7 @@ class Store(private val dir: File) {
     private fun airFile(id: Long) = File(dir, "air-$id.json")
     private fun gridFile(id: Long) = File(dir, "grid-$id.json")
     private fun gridAirFile(id: Long) = File(dir, "grid-air-$id.json")
+    private val radar = File(dir, "radar.json")
 
     fun places(): Saved = try {
         val o = JSONObject(list.readText()); val a = o.getJSONArray("places")
@@ -56,6 +57,9 @@ class Store(private val dir: File) {
     fun gridAir(id: Long): Grid? = read(gridAirFile(id), GridParser::parse)
     fun saveGrid(id: Long, text: String, fetchedAt: Long) = write(gridFile(id), "$fetchedAt\n$text")
     fun saveGridAir(id: Long, text: String, fetchedAt: Long) = write(gridAirFile(id), "$fetchedAt\n$text")
+    /** The last radar index, kept like the grids so the radar layer opens at once (design 4.9), or null without a usable one. It belongs to no place, so [tidy] and [forget] leave it alone. */
+    fun radar(): RadarIndex? = read(radar, Radar::parse)
+    fun saveRadar(text: String, fetchedAt: Long) = write(radar, "$fetchedAt\n$text")
     /** Clears away weather of places no longer in the list, such as one removed just before the app was closed. */
     fun tidy(kept: Set<Long>) { val used = kept + elsewhere(); dir.listFiles()?.forEach { f -> Regex("(?:forecast|air|grid|grid-air)-(-?\\d+)\\.json(?:\\.part)?").matchEntire(f.name)?.let { if (it.groupValues[1].toLong() !in used) f.delete() } } }
     fun forget(id: Long) { if (id in elsewhere()) return; file(id).delete(); airFile(id).delete(); gridFile(id).delete(); gridAirFile(id).delete() }

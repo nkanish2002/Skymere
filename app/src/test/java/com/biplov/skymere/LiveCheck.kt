@@ -36,4 +36,13 @@ class LiveCheck {
     }
 
     private companion object { /** About 60 km across, the city in the south, the sea in the west of it. */ val MUMBAI_VIEW = Bounds(19.35, 18.80, 72.57, 73.17) }
+
+    /** What the radar service's index answers, saved under build/ to be copied once into app/src/test/resources/api as the answer RadarTest reads (S7). */
+    @Test fun radarMaps() {
+        assumeTrue(System.getenv("LIVE") == "1")
+        val out = File("build/radar"); out.mkdirs()
+        val text = Radar.fetch() ?: error("the radar flag is off, so no index is asked for")
+        val index = Radar.parse(text, System.currentTimeMillis()); File(out, "radar-maps.json").writeText(text)
+        println("radar-maps: host ${index.host}, ${index.past.size} past and ${index.nowcast.size} nowcast frames, ${index.latest?.let { Radar.ageText(it, System.currentTimeMillis()) } ?: "none"}, ${text.length} characters")
+    }
 }

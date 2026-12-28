@@ -14,6 +14,7 @@ android {
         versionCode = 4
         versionName = "1.2.0"
         buildConfigField("String", "REPO", "\"biplov13b/Skymere\"")
+        buildConfigField("Boolean", "MAP_RADAR", "true") // the RainViewer radar rides personal builds only; a public or paid build flips this to false and the data layer goes inert, building no radar address at all (design 2.2, watchpoint 3, decision 9.4)
     }
     buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.maxParallelForks = 3 } } // whole classes side by side
