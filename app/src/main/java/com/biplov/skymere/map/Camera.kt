@@ -5,8 +5,9 @@ import kotlin.math.pow
 
 /**
  * Where the map looks: the place in the middle of the screen and the zoom. Plain state with no Android types,
- * so its moves are tested on the Java virtual machine (design 4.5). The moves never throw, and each answer is
- * meant to be kept on the map by [clamped], which the map's gestures call after every move.
+ * so its moves are tested on the Java virtual machine (design 4.5). The moves never throw, save that [zoomBy]
+ * refuses a zoom change that is not a number, and each answer is meant to be kept on the map by [clamped], which
+ * the map's gestures call after every move.
  *
  * The zoom is free within the limits of the tile source, [MIN_ZOOM] to [MAX_ZOOM]: one level doubles the scale,
  * so the whole map is [TileLoader.TILE_PX] times two to the zoom pixels wide.
