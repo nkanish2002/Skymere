@@ -1,6 +1,8 @@
 package com.biplov.skymere.data
 
 import com.biplov.skymere.art.Facts
+import com.biplov.skymere.map.Bounds
+import com.biplov.skymere.map.LatLon
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -29,6 +31,12 @@ class Service(private val get: (String) -> String = ::download) {
     fun forecast(p: Place): String = get("https://api.open-meteo.com/v1/forecast?latitude=${number(p.lat)}&longitude=${number(p.lon)}&hourly=$HOURLY&daily=$DAILY&timezone=auto&forecast_days=7&timeformat=unixtime")
     /** Air quality comes from a service of its own and may fail on its own. */
     fun air(p: Place): String = get("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${number(p.lat)}&longitude=${number(p.lon)}&hourly=us_aqi&timezone=auto&forecast_days=7&timeformat=unixtime")
+    /** The weather of a view in one call with a result for each place of its grid, the saved places on screen included (design 4.2). */
+    fun grid(view: Bounds, zoom: Int, places: List<LatLon> = emptyList()): String { val (lats, lons) = coordinates(gridPoints(view, zoom, places)); return get("https://api.open-meteo.com/v1/forecast?latitude=$lats&longitude=$lons&hourly=$GRID_HOURLY&timezone=auto&forecast_days=7&timeformat=unixtime") }
+    /** Air quality for the same places in one call of its own, in the form of [air]. */
+    fun gridAir(view: Bounds, zoom: Int, places: List<LatLon> = emptyList()): String { val (lats, lons) = coordinates(gridPoints(view, zoom, places)); return get("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lats&longitude=$lons&hourly=us_aqi&timezone=auto&forecast_days=7&timeformat=unixtime") }
+    /** The coordinates of [points] as the two lists the multi-place call takes. */
+    private fun coordinates(points: List<LatLon>) = points.joinToString(",") { number(it.lat) } to points.joinToString(",") { number(it.lon) }
     fun search(typed: String): List<Place> {
         val text = get("https://geocoding-api.open-meteo.com/v1/search?name=${URLEncoder.encode(typed.trim(), "UTF-8")}&count=12&language=en&format=json")
         val found = try { Place.fromSearch(text) } catch (e: org.json.JSONException) { throw ServiceException(Trouble.FAULT, e) }
@@ -63,6 +71,8 @@ class Service(private val get: (String) -> String = ::download) {
     private companion object {
         const val HOURLY = "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day"
         const val DAILY = "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum,precipitation_probability_max"
+        /** What the map draws of the weather: the temperature, rain and wind of each place of a grid. */
+        const val GRID_HOURLY = "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m"
     }
 }
 

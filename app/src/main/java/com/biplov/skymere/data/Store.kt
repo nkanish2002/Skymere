@@ -14,6 +14,8 @@ class Store(private val dir: File) {
     private val list = File(dir, "places.json"); private val choices = File(dir, "settings.json"); private val chosen = File(dir, "widgets.json"); private val wall = File(dir, "wallpaper.json"); private val notes = File(dir, "told.json")
     private fun file(id: Long) = File(dir, "forecast-$id.json")
     private fun airFile(id: Long) = File(dir, "air-$id.json")
+    private fun gridFile(id: Long) = File(dir, "grid-$id.json")
+    private fun gridAirFile(id: Long) = File(dir, "grid-air-$id.json")
 
     fun places(): Saved = try {
         val o = JSONObject(list.readText()); val a = o.getJSONArray("places")
@@ -49,9 +51,14 @@ class Store(private val dir: File) {
     /** The time of the fetch, then the service's own words. */
     fun save(id: Long, text: String, fetchedAt: Long) = write(file(id), "$fetchedAt\n$text")
     fun saveAir(id: Long, text: String, fetchedAt: Long) = write(airFile(id), "$fetchedAt\n$text")
+    /** The last grid of the weather, or of the air, asked for while the place was open, or null without a usable one. */
+    fun grid(id: Long): Grid? = read(gridFile(id), GridParser::parse)
+    fun gridAir(id: Long): Grid? = read(gridAirFile(id), GridParser::parse)
+    fun saveGrid(id: Long, text: String, fetchedAt: Long) = write(gridFile(id), "$fetchedAt\n$text")
+    fun saveGridAir(id: Long, text: String, fetchedAt: Long) = write(gridAirFile(id), "$fetchedAt\n$text")
     /** Clears away weather of places no longer in the list, such as one removed just before the app was closed. */
-    fun tidy(kept: Set<Long>) { val used = kept + elsewhere(); dir.listFiles()?.forEach { f -> Regex("(?:forecast|air)-(-?\\d+)\\.json(?:\\.part)?").matchEntire(f.name)?.let { if (it.groupValues[1].toLong() !in used) f.delete() } } }
-    fun forget(id: Long) { if (id in elsewhere()) return; file(id).delete(); airFile(id).delete() }
+    fun tidy(kept: Set<Long>) { val used = kept + elsewhere(); dir.listFiles()?.forEach { f -> Regex("(?:forecast|air|grid|grid-air)-(-?\\d+)\\.json(?:\\.part)?").matchEntire(f.name)?.let { if (it.groupValues[1].toLong() !in used) f.delete() } } }
+    fun forget(id: Long) { if (id in elsewhere()) return; file(id).delete(); airFile(id).delete(); gridFile(id).delete(); gridAirFile(id).delete() }
 
     /** The city of each widget on the home screen, by the widget's number. */
     fun widgets(): Map<Int, Place> = try { val o = JSONObject(chosen.readText()); o.keys().asSequence().associate { it.toInt() to Place.fromJson(o.getJSONObject(it)) } }
