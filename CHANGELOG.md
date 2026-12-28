@@ -2,6 +2,15 @@
 
 Changes that people using the app will notice are listed here.
 
+## v1.3.0
+
+- Map of the weather: a real map beside the scene, over the whole screen. Tap a city's name, then "Map of the weather". The place, the day and the hour carry over from the scene, and the hour bar along the bottom moves through the day as it does there.
+- Layers you pick, one at a time: temperature, rain, wind and air quality, drawn from readings at points around the part of the map on screen. The wind arrows point where the wind goes.
+- Radar, by way of RainViewer: the past two hours of rain and snow, playing in order or standing on the newest frame.
+- The map works in black and white like the rest of the app, and pinch, drag and double tap move it.
+- The map is free and needs no key or sign-up. Map data © OpenStreetMap contributors, under the Open Database License; weather data by Open-Meteo.com (CC BY 4.0) and RainViewer. The credits page lists both, and what leaves your phone.
+- Updates now come from this repository, so the next update keeps the map.
+
 ## v1.2.0
 
 - More variety for towns: sixteen new landmarks, such as stations, markets, old bridges, town halls, big wheels and fishing nets.

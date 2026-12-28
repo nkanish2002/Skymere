@@ -11,9 +11,9 @@ android {
         applicationId = "com.biplov.skymere"
         minSdk = 33
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
-        buildConfigField("String", "REPO", "\"biplov13b/Skymere\"")
+        versionCode = 5
+        versionName = "1.3.0"
+        buildConfigField("String", "REPO", "\"nkanish2002/Skymere\"") // the fork makes its own releases, so self-update looks for them here and the map survives the next update; an update from upstream would install over this build and take the map away (decision 9.2)
         buildConfigField("Boolean", "MAP_RADAR", "true") // the RainViewer radar rides personal builds only; a public or paid build flips this to false and the data layer goes inert, building no radar address at all (design 2.2, watchpoint 3, decision 9.4)
     }
     buildFeatures { compose = true; buildConfig = true }

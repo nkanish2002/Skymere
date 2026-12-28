@@ -45,22 +45,22 @@ class WhatsNewTest : ScreenTest() {
     }
     private fun there(on: Boolean) = ui.onAllNodesWithText("What's new in", substring = true).assertCountEquals(if (on) 1 else 0)
     /** The parts of the page, by their titles. */
-    private fun parts() = listOf("Four scenes for", "Temperature on your wallpaper", "Live wallpaper", "Rain and snow alerts", "More variety for towns", "Fixes and improvements").filter { ui.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun parts() = listOf("Map of the weather", "Four scenes for", "Temperature on your wallpaper", "Live wallpaper", "Rain and snow alerts", "More variety for towns", "Fixes and improvements").filter { ui.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
     /** Right under the big picture there is only the card, in the same color as the next one. */
     private fun staysInItsFrame(name: String) {
         val r = ui.onNodeWithContentDescription("The chosen scene").fetchSemanticsNode().boundsInRoot; val next = ui.onNodeWithText("Temperature on your wallpaper").fetchSemanticsNode().positionInRoot.y; val b = BitmapFactory.decodeFile("build/screens/$name.png"); val x = r.left.toInt() + 4
         assertNotEquals(b.getPixel(x, next.toInt()), b.getPixel(x, r.bottom.toInt() - 4)); assertEquals(setOf(b.getPixel(x, next.toInt())), (0 until 40 * 12).map { b.getPixel(x + it % 40, r.bottom.toInt() + 4 + it / 40) }.toSet())
     }
     private fun coast(seen: Int) = model(1, seen = seen).also { it.open(Place(77, "Margao", "Goa", "India", 15.27, 73.96, 87_650, Facts(10, 140, 5, 2900, 26, 29))) }
-    private val repaired = News.ALL + News(3, listOf("The live wallpaper always shows your latest choice.", "Widgets update faster when you resize them.")) + News(4, listOf("Small improvements under the hood."))
+    private val repaired = News.ALL + News(4, listOf("The live wallpaper always shows your latest choice.", "Widgets update faster when you resize them.")) + News(5, listOf("Small improvements under the hood."))
 
     @Test fun fromTheVersionBefore() {
         val m = coast(1); assertTrue(m.news); val a = open(m); there(false); arrive(); there(true); snap("news", a); staysInItsFrame("news"); pass(2000)
-        assertEquals(listOf("Four scenes for", "Temperature on your wallpaper", "More variety for towns"), parts()); ui.onNodeWithText("Four scenes for Margao").assertExists(); ui.onAllNodes(hasClickLabel("Choose a city")).assertCountEquals(0)
+        assertEquals(listOf("Map of the weather", "Four scenes for", "Temperature on your wallpaper", "More variety for towns"), parts()); ui.onNodeWithText("Four scenes for Margao").assertExists(); ui.onAllNodes(hasClickLabel("Choose a city")).assertCountEquals(0)
         assertTrue("not before it is closed", m.news); tap("Got it"); pass(100); assertEquals("nothing changes while it leaves", 0, ui.onAllNodesWithText("Rain and snow alerts").fetchSemanticsNodes().size); pass(1200); there(false); assertFalse(m.news); assertEquals(Settings.NEWS, m.settings.seen); ui.onNode(hasClickLabel("Choose a city")).assertExists(); pass(4000); there(false)
     }
     @Test fun fromTheFirstVersion() {
-        val m = coast(0); val a = open(m); arrive(); there(true); assertEquals(listOf("Four scenes for", "Live wallpaper", "Rain and snow alerts", "More variety for towns"), parts()); ui.onNodeWithText("80% in Margao, until about 9 pm").assertExists(); ui.onNodeWithText("Skymere, an example").assertExists()
+        val m = coast(0); val a = open(m); arrive(); there(true); assertEquals(listOf("Map of the weather", "Four scenes for", "Live wallpaper", "Rain and snow alerts", "More variety for towns"), parts()); ui.onNodeWithText("80% in Margao, until about 9 pm").assertExists(); ui.onNodeWithText("Skymere, an example").assertExists()
         ui.onAllNodesWithText("On the home screen only").assertCountEquals(0)
         bring("Set wallpaper"); snap("news-first-wallpaper", a); tap("Set wallpaper"); assertEquals(WallpaperSetup::class.java.name, shadowOf(a).nextStartedActivity.component!!.className)
         shadowOf(a.application).grantPermissions(POST_NOTIFICATIONS); bring("Precipitation alerts"); snap("news-first-alert", a); tap("Precipitation alerts"); assertTrue(m.settings.rain)
@@ -73,7 +73,7 @@ class WhatsNewTest : ScreenTest() {
     /** From the settings everybody gets the newest, also those who came with the first version. */
     @Test fun backClosesItAndTheSettingsHaveItAgain() {
         val m = model(1, seen = 0); val a = open(m); arrive(); there(true); a.onBackPressedDispatcher.onBackPressed(); pass(1200); there(false); assertFalse(m.news); assertFalse(a.isFinishing)
-        fromTheSettings(); there(true); ui.onAllNodesWithText("Settings").assertCountEquals(0); assertEquals(listOf("Four scenes for", "Temperature on your wallpaper", "More variety for towns"), parts())
+        fromTheSettings(); there(true); ui.onAllNodesWithText("Settings").assertCountEquals(0); assertEquals(listOf("Map of the weather"), parts()) // seen is the newest now, so the settings show the map page again
         a.onBackPressedDispatcher.onBackPressed(); pass(1200); there(false); ui.onNode(hasClickLabel("Choose a city")).assertExists()
     }
     private fun fromTheSettings() { ui.mainClock.autoAdvance = true; ui.onNode(hasClickLabel("Open the settings")).performTouchInput { click() }; settle(); ui.onNodeWithText("What's new", substring = true).performScrollTo(); settle(); ui.mainClock.autoAdvance = false; tap("What's new"); pass(1500) }
@@ -102,17 +102,17 @@ class WhatsNewTest : ScreenTest() {
 
     /** A version that only puts things right has a few lines over the scene, which goes on behind them. */
     @Test fun onlyFixes() {
-        val m = model(1, versions = repaired, seen = 2); val a = open(m); arrive(); there(true); assertEquals(emptyList<String>(), parts()); snap("news-fixes", a); for (t in repaired.flatMap { it.fixes }) ui.onNodeWithText(t).assertExists()
-        ui.onAllNodes(hasClickLabel("Choose a city")).assertCountEquals(0); tap("Got it"); pass(1200); there(false); assertEquals(4, m.settings.seen); assertFalse(m.news); ui.onNode(hasClickLabel("Choose a city")).assertExists(); ui.onNodeWithContentDescription("Hour of day").assertExists()
+        val m = model(1, versions = repaired, seen = 3); val a = open(m); arrive(); there(true); assertEquals(emptyList<String>(), parts()); snap("news-fixes", a); for (t in repaired.flatMap { it.fixes }) ui.onNodeWithText(t).assertExists()
+        ui.onAllNodes(hasClickLabel("Choose a city")).assertCountEquals(0); tap("Got it"); pass(1200); there(false); assertEquals(5, m.settings.seen); assertFalse(m.news); ui.onNode(hasClickLabel("Choose a city")).assertExists(); ui.onNodeWithContentDescription("Hour of day").assertExists()
         // The settings show the newest again, which can be left with a tap beside it or the way back.
         fromTheSettings(); there(true); ui.onNodeWithText("Small improvements under the hood.").assertExists(); ui.onAllNodesWithText("The live wallpaper", substring = true).assertCountEquals(0); ui.onRoot().performTouchInput { click(percentOffset(.5f, .3f)) }; pass(1200); there(false)
         fromTheSettings(); there(true); a.onBackPressedDispatcher.onBackPressed(); pass(1200); there(false); assertFalse(a.isFinishing)
     }
     /** Somebody who skipped a version with a page gets that page, and the fixes at its end. */
-    @Test fun fixesAtTheEndOfAPage() { val a = open(model(1, versions = repaired, seen = 1)); arrive(); assertEquals(listOf("Four scenes for", "Temperature on your wallpaper", "More variety for towns", "Fixes and improvements"), parts()); bring("Ask for your city"); repeat(3) { ui.onRoot().performTouchInput { swipeUp() }; pass(900) }; snap("news-fixes-end", a) }
+    @Test fun fixesAtTheEndOfAPage() { val a = open(model(1, versions = repaired, seen = 1)); arrive(); assertEquals(listOf("Map of the weather", "Four scenes for", "Temperature on your wallpaper", "More variety for towns", "Fixes and improvements"), parts()); bring("Ask for your city"); repeat(3) { ui.onRoot().performTouchInput { swipeUp() }; pass(900) }; snap("news-fixes-end", a) }
     @Test fun whatEverybodyGets() {
         fun numbers(seen: Int, all: List<News> = News.ALL) = News.since(seen, all).map { it.number }
-        assertEquals(listOf(1, 2), numbers(0)); assertEquals(listOf(2), numbers(1)); assertEquals("again", listOf(2), numbers(2)); assertEquals(listOf(3, 4), numbers(2, repaired)); assertEquals(listOf(4), numbers(4, repaired)); assertEquals(News.ALL.indices.map { it + 1 }, News.ALL.map { it.number })
+        assertEquals(listOf(1, 2, 3), numbers(0)); assertEquals(listOf(2, 3), numbers(1)); assertEquals(listOf(3), numbers(2)); assertEquals("again", listOf(3), numbers(3)); assertEquals(listOf(3, 4, 5), numbers(2, repaired)); assertEquals(listOf(5), numbers(5, repaired)); assertEquals(News.ALL.indices.map { it + 1 }, News.ALL.map { it.number })
     }
 
     @Test fun theBigPictureFillsItsFrame() {

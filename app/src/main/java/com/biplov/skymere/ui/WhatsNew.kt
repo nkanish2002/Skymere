@@ -117,6 +117,15 @@ internal fun WhatsNew(model: WeatherModel, inks: Inks4, told: List<News>, scenes
                 if (side) Row(Modifier.padding(24.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) { phones(Modifier.weight(1f)); words(Modifier.weight(1f)) }
                 else { phones(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)); words(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = if (first || !used) 22.dp else 10.dp)) }
             }
+            if (tells(3)) Part(inks) {
+                Words {
+                    Title("Map of the weather", inks)
+                    Say("A real map beside the scene, over the whole screen. Tap a city's name, then \"Map of the weather\".", 16.sp, inks.quiet)
+                    Say("Pick a layer: temperature, rain, wind or air quality, drawn from readings at points around the part of the map on screen. The radar, by way of RainViewer, plays the past two hours of rain and snow.", 16.sp, inks.quiet)
+                    Spacer(Modifier.height(12.dp))
+                    Say("The map is free and needs no key or sign-up. Map data © OpenStreetMap contributors, weather data by Open-Meteo.com.", 16.sp, inks.quiet)
+                }
+            }
             if (first) Part(inks) {
                 Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp)) { Alert(model, inks) }
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp)) { Title("Rain and snow alerts", inks); Say("One notification when rain or snow is arriving soon. Today's weather can also wait silently among your notifications.", 16.sp, inks.quiet) }

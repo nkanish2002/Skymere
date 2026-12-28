@@ -5,8 +5,8 @@ class News(val number: Int, val fixes: List<String> = emptyList()) {
     val page get() = fixes.isEmpty()
 
     companion object {
-        /** Every version with something to tell, oldest first: 1.1.0 and 1.2.0. A new one goes at the end. */
-        val ALL = listOf(News(1), News(2))
+        /** Every version with something to tell, oldest first: 1.1.0, 1.2.0 and 1.3.0. A new one goes at the end. */
+        val ALL = listOf(News(1), News(2), News(3))
         /** What came after number [seen]. For somebody who has seen it all that is the newest again. */
         fun since(seen: Int, all: List<News> = ALL) = all.filter { it.number > seen }.ifEmpty { all.takeLast(1) }
     }
