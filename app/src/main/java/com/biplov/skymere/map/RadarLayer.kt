@@ -197,6 +197,8 @@ fun RadarLayer(
     val paper = if (grey) Color(0xFFF0F0F0) else Color(0xFFF3F0E8)
     val ink = if (grey) Color(0xFF2B2B2B) else Color(0xFF23303A)
     val animations = animated ?: radarAnimationsOn(LocalContext.current)
+    // The radar is drawn from its own zoom: the camera's within the server's limit, zoom 7 past it, enlarged to fit (design 4.9).
+    val radarZoom = Radar.zoomFor(zoom)
     val frames = index?.frames ?: emptyList()
     val play = remember(index, animations) { if (animations) RadarPlayback(frames) else RadarPlayback.still(frames) }
     var selected by remember(index, animations) { mutableStateOf(play.selected) }
@@ -221,7 +223,7 @@ fun RadarLayer(
         if (wanted == null || current == null || host == null) { loaded = emptyList(); return@LaunchedEffect }
         loaded = withContext(Dispatchers.IO) {
             wanted.map { t ->
-                val bytes = Radar.tileUrl(host, current, zoom, t.x, t.y)?.let { tiles.tile(it) }
+                val bytes = Radar.tileUrl(host, current, radarZoom, t.x, t.y)?.let { tiles.tile(it) }
                 val image = try { bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } } catch (e: Exception) { null }
                 t to image
             }
@@ -234,7 +236,7 @@ fun RadarLayer(
         val spot = Radar.coverageFor(view, zoom)
         if (spot == null || index == null) { covered = null; return@LaunchedEffect }
         covered = withContext(Dispatchers.IO) {
-            val bytes = Radar.coverageUrl(index, zoom, spot.x, spot.y)?.let { tiles.tile(it) }
+            val bytes = Radar.coverageUrl(index, radarZoom, spot.x, spot.y)?.let { tiles.tile(it) }
             val says = coverageSaysNoRadar(try { bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } } catch (e: Exception) { null })
             says?.let { !it }
         }
@@ -242,13 +244,15 @@ fun RadarLayer(
 
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
-            val first = Geo.tileOf(view.north, view.west, zoom)
+            // Placed as the base tiles are, by tile position from the view's north-west corner, but at the radar's
+            // own zoom: past the server's limit the zoom-7 tiles are drawn enlarged to the map's scale, smoothly (design 4.9).
+            val per = TileLoader.TILE_PX * (1 shl (zoom - radarZoom).coerceAtLeast(0))
+            val first = Geo.tileOf(view.north, view.west, radarZoom)
             for ((t, image) in loaded) {
-                // Placed as the base tiles are, by tile position from the view's north-west corner; the 512 pixel tile is drawn at the map's 256, smoothly.
-                val left = Math.floorMod(t.x - first.x, Geo.tilesPerSide(zoom)).toFloat() * TileLoader.TILE_PX
-                val top = (t.y - first.y).toFloat() * TileLoader.TILE_PX
+                val left = Math.floorMod(t.x - first.x, Geo.tilesPerSide(radarZoom)).toFloat() * per
+                val top = (t.y - first.y).toFloat() * per
                 image?.let {
-                    translate(left, top) { drawImage(it.asImageBitmap(), IntOffset.Zero, IntSize(it.width, it.height), IntOffset.Zero, IntSize(TileLoader.TILE_PX, TileLoader.TILE_PX), filterQuality = FilterQuality.Medium) }
+                    translate(left, top) { drawImage(it.asImageBitmap(), IntOffset.Zero, IntSize(it.width, it.height), IntOffset.Zero, IntSize(per, per), filterQuality = FilterQuality.Medium) }
                 }
             }
         }

@@ -15,6 +15,7 @@ import com.biplov.skymere.BuildConfig
 import com.biplov.skymere.data.*
 import com.biplov.skymere.map.Bounds
 import com.biplov.skymere.map.Geo
+import com.biplov.skymere.map.TileXY
 import com.biplov.skymere.map.RADAR_TICK_MS
 import com.biplov.skymere.map.RadarLayer
 import com.biplov.skymere.map.RadarPlayback
@@ -73,14 +74,17 @@ class RadarTest {
         assertNull("a negative zoom", Radar.tileUrl(index, frame, -1, 0, 0))
     }
 
-    /** The zoom-7 cap: past it no radar address is built at all, and the map shows the coverage caption instead. */
-    @Test fun noAddressIsBuiltPastTheZoomLimit() {
+    /** The zoom-7 cap: past it the server has no tile, so no zoom-8 address is built; the view is covered by the zoom-7 tiles enlarged to fit, and the caption says the radar is model-scale (design 4.9, review fix 2). */
+    @Test fun pastTheZoomLimitTheZoomSevenTilesCoverTheViewEnlarged() {
         val index = Radar.parse(real("radar-maps")); val frame = index.frames.first()
         assertNull("a radar tile past the server's limit", Radar.tileUrl(index, frame, 8, 0, 0))
         assertNull("a coverage tile past the server's limit", Radar.coverageUrl(index, 8, 0, 0))
-        assertNull(Radar.tilesFor(mumbai, 8)); assertNull(Radar.coverageFor(mumbai, 8))
-        assertEquals("Radar unavailable past this zoom", Radar.caption(8, true))
-        assertEquals(Radar.PAST_ZOOM, Radar.caption(9, null))
+        assertEquals("the radar draws from zoom 7 past the limit", 7, Radar.zoomFor(8))
+        assertEquals("every zoom-seven tile that covers the view", Geo.tilesCovering(mumbai, 7), Radar.tilesFor(mumbai, 8))
+        assertEquals("the coverage tile is the one at the middle of the view, at zoom 7", Geo.tileOf((mumbai.north + mumbai.south) / 2.0, mumbai.west + mumbai.lonSpan / 2.0, 7), Radar.coverageFor(mumbai, 8))
+        assertEquals("Radar is model-scale here", Radar.caption(8, true))
+        assertEquals(Radar.MODEL_SCALE, Radar.caption(9, null))
+        assertEquals("no radar coverage outranks the model-scale note", Radar.NO_DATA, Radar.caption(8, false))
         assertNull("the limit itself draws", Radar.caption(7, true))
         assertEquals("where the coverage mask says no radar", "Radar coverage", Radar.caption(7, false))
         assertNull("coverage not yet known draws no caption", Radar.caption(7, null))
@@ -113,15 +117,37 @@ class RadarTest {
         assertTrue(empty.frames.isEmpty()); assertNull("no frame, nothing stands still", empty.latest)
     }
 
-    /** A view asks for at most four radar tiles and the one coverage tile, keeping the north-west corner as the base tiles do (design 4.9). */
-    @Test fun aViewAsksForAtMostFourRadarTilesAndOneCoverageTile() {
+    /** A view asks for every radar tile that covers it, not a strip of the first four as an earlier cut left it (review fix 2); a wide view asks for many, a city view for a tile or two. */
+    @Test fun aViewAsksForEveryRadarTileThatCoversIt() {
         val tiles = Radar.tilesFor(wide, 5)!!
-        assertEquals("the cap holds", 4, tiles.size)
-        assertEquals(Geo.tilesCovering(wide, 5).take(4), tiles)
+        assertEquals("every tile that covers the wide view", Geo.tilesCovering(wide, 5), tiles)
+        assertTrue("more than the old strip of four", tiles.size > 4)
         assertTrue("every tile is on the map", tiles.all { it.x in 0 until Geo.tilesPerSide(5) && it.y in 0 until Geo.tilesPerSide(5) })
+        assertTrue("the wide view is covered whole", coversView(tiles, wide, 5))
         assertEquals("the coverage tile is the one at the middle of the view", Geo.tileOf((wide.north + wide.south) / 2.0, wide.west + wide.lonSpan / 2.0, 5), Radar.coverageFor(wide, 5))
         val city = Radar.tilesFor(mumbai, 7)!!
-        assertTrue("a city view is a tile or two at the radar's limit", city.isNotEmpty() && city.size <= Radar.MAX_TILES)
+        assertTrue("a city view is a tile or two at the radar's limit", city.isNotEmpty() && city.size <= 4)
+        assertTrue("the city view is covered whole", coversView(city, mumbai, 7))
+    }
+
+    /** A phone view at zoom 11 — about the width of a city — is covered whole by the zoom-seven tiles, every one of them asked for, not a strip and not nothing (design 4.9, review fix 2). */
+    @Test fun aPhoneViewAtZoomElevenIsCoveredByTheZoomSevenTiles() {
+        // About what a 1080x2400 phone screen shows at zoom 11: a city three-quarters of a degree across.
+        val view = Bounds(19.35, 18.80, 72.57, 73.31)
+        val tiles = Radar.tilesFor(view, 11)!!
+        assertEquals("the radar draws from zoom 7", 7, Radar.zoomFor(11))
+        assertEquals("every zoom-seven tile that covers the view", Geo.tilesCovering(view, 7), tiles)
+        assertTrue("the tiles cover the view whole", coversView(tiles, view, 7))
+    }
+
+    /** True when [tiles] holds the tile of every sampled point of [view] at [zoom], so the view is covered whole and not by a strip. */
+    private fun coversView(tiles: List<TileXY>, view: Bounds, zoom: Int): Boolean {
+        for (i in 0..4) for (j in 0..4) {
+            val lat = view.north + (view.south - view.north) * (i + 0.5) / 5.0
+            val lon = view.west + view.lonSpan * (j + 0.5) / 5.0
+            if (Geo.tileOf(lat, lon, zoom) !in tiles) return false
+        }
+        return true
     }
 
     /** The store keeps the last index in its own form — the time of the fetch on the first line — reads it back whole, counts a damaged file as missing, and leaves it alone when places come and go, since no place owns it. */
@@ -188,11 +214,14 @@ class RadarLayerTest {
     /** The saved index, as captured LIVE=1: thirteen frames, the newest at unix second 1798441800. */
     private val index = Radar.parse(javaClass.getResource("/api/radar-maps.json")!!.readText(), 1_798_442_127_000L)
 
-    private fun show(zoom: Int, animated: Boolean? = null, index: RadarIndex? = this.index, onCredit: () -> Unit = {}) {
+    /** The colour of the tile the enlarged-draw test draws, so its ink can be told from the paper. */
+    private val RED = 0xFFCC3344.toInt()
+
+    private fun show(zoom: Int, animated: Boolean? = null, index: RadarIndex? = this.index, onCredit: () -> Unit = {}, tileBytes: (String) -> ByteArray? = { null }) {
         act?.pause()?.stop()?.destroy() // one window at a time, so a test that shows twice does not see the first page
         val s = Robolectric.buildActivity(ComponentActivity::class.java).setup(); act = s
-        // The tile fetch returns nothing, so no test opens the network: the captions and the controls are what these tests look at.
-        s.get().setContent { RadarLayer(Bounds(19.35, 18.80, 72.57, 73.17), zoom, index, RadarTiles(Files.createTempDirectory("radarlayer").toFile(), { null }), onCredit, animated = animated, now = 1_798_442_127_000L) }
+        // The tile fetch returns nothing by default, so no test opens the network; the enlarged-draw test hands it bytes to draw.
+        s.get().setContent { RadarLayer(Bounds(19.35, 18.80, 72.57, 73.17), zoom, index, RadarTiles(Files.createTempDirectory("radarlayer").toFile(), tileBytes), onCredit, animated = animated, now = 1_798_442_127_000L) }
         ui.waitForIdle(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle()
     }
 
@@ -253,10 +282,40 @@ class RadarLayerTest {
     /** Lets the recompositions and the ticker's resumed steps settle before the next step. */
     private fun settle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)); ui.waitForIdle() }
 
-    /** Past zoom 7 the server has no tile, so the layer shows the caption and asks for nothing (design 4.9, watchpoint 3). */
-    @Test fun pastTheZoomLimitTheLayerSaysSoAndDrawsNothing() {
-        show(8)
-        ui.onNodeWithText("Radar unavailable past this zoom").assertIsDisplayed()
+    /** Past zoom 7 the server has no tile, so the layer draws the zoom-seven tiles enlarged over the whole view, smoothly, and says the radar is model-scale (design 4.9, review fix 2). */
+    @Test fun pastTheZoomLimitTheRadarDrawsEnlargedAndSaysSo() {
+        show(11, animated = false, tileBytes = { solidPng(RED) })
+        ui.onNodeWithText("Radar is model-scale here").assertIsDisplayed()
+        // The enlarged tile covers the whole view, so its colour is at the top and the bottom, not a strip and not nothing.
+        val a = act!!.get() as ComponentActivity
+        untilDrawn("the enlarged tile") {
+            val b = shot(a)
+            rowHasColor(b, 40) && rowHasColor(b, b.height - 200)
+        }
+    }
+
+    /** A solid PNG of [color], as the tile fetch carries bytes; the enlarged-draw test draws it over the view. */
+    private fun solidPng(color: Int): ByteArray {
+        val b = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888); b.eraseColor(color)
+        val out = java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); return out.toByteArray()
+    }
+
+    /** The picture of the screen, as [MapDrawTest] and [ScreenTest] draw it. */
+    private fun shot(a: ComponentActivity): android.graphics.Bitmap {
+        val v = a.window.decorView; val b = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b)); return b
+    }
+
+    /** True when the row at [y] holds the tile colour anywhere, so the enlarged tile reaches that far down the view. */
+    private fun rowHasColor(b: android.graphics.Bitmap, y: Int): Boolean {
+        val row = IntArray(b.width); b.getPixels(row, 0, b.width, 0, y, b.width, 1)
+        return row.any { it == RED }
+    }
+
+    /** Waits for the tile loader's threads, which run for real, while the main looper is kept turning. */
+    private fun untilDrawn(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle(); if (cond()) return; Thread.sleep(10) }
+        fail("waited for $what")
     }
 
     /** With Android's animations off the newest frame stands still and there is nothing to play (design 4.9). */

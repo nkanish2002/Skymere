@@ -47,14 +47,12 @@ object Radar {
     const val LINK = "https://www.rainviewer.com/"
     /** What the screen reader says of the credit and of its tap, as watchpoint 11 and the house rule ask. */
     const val CREDIT_HINT = "$CREDIT, tap to open rainviewer.com"
-    /** The highest zoom a radar tile exists at, the server's limit since 2026-01 (design 2.2). A view past it shows [PAST_ZOOM] and asks for no tile. */
+    /** The highest zoom a radar tile exists at, the server's limit since 2026-01 (design 2.2). A view past it is covered by the zoom-[MAX_ZOOM] tiles enlarged to fit, and [MODEL_SCALE] is said. */
     const val MAX_ZOOM = 7
-    /** The caption over a view past [MAX_ZOOM]: the server has no tile there, and none is asked for. */
-    const val PAST_ZOOM = "Radar unavailable past this zoom"
+    /** The caption over a view past [MAX_ZOOM], where the radar is the zoom-[MAX_ZOOM] tiles enlarged: a model of the weather at that scale, not the weather itself (design 4.9). */
+    const val MODEL_SCALE = "Radar is model-scale here"
     /** The caption where the coverage mask says there is no radar over the view, telling "not raining" from "no radar here" (design 4.9). */
     const val NO_DATA = "Radar coverage"
-    /** The most radar tiles one view asks for, beside the one coverage tile: a view needs at most four (design 4.9), and the server allows 100 requests a minute per address. */
-    const val MAX_TILES = 4
     /** The side of a radar tile in pixels, and the colour scheme: Universal Blue, the only one left since 2026-01 (design 4.9). */
     const val TILE_PX = 512
     const val SCHEME = 2
@@ -96,8 +94,8 @@ object Radar {
      * The address of one radar tile of [frame] at column [x], row [y], in the form the service documents (design
      * 4.9): `{host}{path}/512/{z}/{x}/{y}/2/1_1.png`, size 512, Universal Blue, smoothed with snow in its own
      * colour. Null when the flag is off — a public build builds no radar address at all — when [zoom] is past
-     * [MAX_ZOOM], where the server has no tile and the map shows [PAST_ZOOM] instead, or when the row is off the
-     * map; a column wraps around the map, as the base tiles' do.
+     * [MAX_ZOOM], where the server has no tile and the layer draws the zoom-[MAX_ZOOM] tiles enlarged instead, or
+     * when the row is off the map; a column wraps around the map, as the base tiles' do.
      */
     fun tileUrl(index: RadarIndex, frame: RadarFrame, zoom: Int, x: Int, y: Int, on: Boolean = enabled): String? {
         if (!on || !inMap(zoom, y)) return null
@@ -116,26 +114,35 @@ object Radar {
     }
 
     /**
-     * The radar tiles [view] covers at [zoom], the north row first and the west column first as [Geo.tilesCovering]
-     * orders them, cut to [MAX_TILES] keeping the north-west corner. Null when the flag is off or [zoom] is past
-     * [MAX_ZOOM] — then the map shows [PAST_ZOOM] and asks for nothing, and no address is built.
+     * The radar zoom a view at [zoom] is drawn from: the camera's own zoom where it is within the server's limit,
+     * and [MAX_ZOOM] past it, where those tiles are enlarged to fit the view (design 4.9). A negative zoom is cut
+     * back to the whole map, which [tilesFor] then answers with null.
      */
-    fun tilesFor(view: Bounds, zoom: Int, on: Boolean = enabled): List<TileXY>? {
-        if (!on || zoom !in 0..MAX_ZOOM) return null
-        return Geo.tilesCovering(view, zoom).take(MAX_TILES)
-    }
-
-    /** The one coverage tile of [view]: the tile at its middle, or null as [tilesFor] is null. */
-    fun coverageFor(view: Bounds, zoom: Int, on: Boolean = enabled): TileXY? = if (!on || zoom !in 0..MAX_ZOOM) null else Geo.tileOf((view.north + view.south) / 2.0, view.west + view.lonSpan / 2.0, zoom)
+    fun zoomFor(zoom: Int): Int = zoom.coerceIn(0, MAX_ZOOM)
 
     /**
-     * The caption the radar layer shows instead of tiles (design 4.9 and the S7 task): [PAST_ZOOM] over a view
-     * past [MAX_ZOOM], [NO_DATA] where the coverage mask says there is no radar, and nothing otherwise —
-     * [covered] null being "not yet known", which draws no caption either.
+     * The radar tiles [view] covers, every one of them at the radar's own zoom [zoomFor], so the whole view is
+     * covered and not a strip of the first few as an earlier cut to four left it (review fix 2); the north row
+     * first and the west column first, as [Geo.tilesCovering] orders them. Null when the flag is off or [zoom] is
+     * negative — then no address is built. A city view is a tile or two at [MAX_ZOOM], a wide view asks for more,
+     * as covering it asks for more.
+     */
+    fun tilesFor(view: Bounds, zoom: Int, on: Boolean = enabled): List<TileXY>? {
+        if (!on || zoom < 0) return null
+        return Geo.tilesCovering(view, zoomFor(zoom))
+    }
+
+    /** The one coverage tile of [view], at the radar's own zoom [zoomFor]: the tile at its middle, or null as [tilesFor] is null. */
+    fun coverageFor(view: Bounds, zoom: Int, on: Boolean = enabled): TileXY? = if (!on || zoom < 0) null else Geo.tileOf((view.north + view.south) / 2.0, view.west + view.lonSpan / 2.0, zoomFor(zoom))
+
+    /**
+     * The caption the radar layer shows (design 4.9 and the S7 task): [NO_DATA] where the coverage mask says there
+     * is no radar, [MODEL_SCALE] over a view past [MAX_ZOOM] where the zoom-[MAX_ZOOM] tiles are enlarged to fit,
+     * and nothing otherwise — [covered] null being "not yet known", which draws no caption either.
      */
     fun caption(zoom: Int, covered: Boolean?): String? = when {
-        zoom > MAX_ZOOM -> PAST_ZOOM
         covered == false -> NO_DATA
+        zoom > MAX_ZOOM -> MODEL_SCALE
         else -> null
     }
 
