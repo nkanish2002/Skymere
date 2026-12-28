@@ -128,7 +128,7 @@ fun DrawScope.drawWind(marks: List<ArrowMark>) {
         drawLine(Color(a.color), Offset(a.x - dx * a.length / 2f, a.y - dy * a.length / 2f), tip, pen, StrokeCap.Round)
         for (side in floatArrayOf(-1f, 1f)) {
             val head = Math.toRadians(a.bearing + side * 150.0)
-            drawLine(Color(a.color), tip, Offset(tip.x - sin(head).toFloat() * a.length * 0.3f, tip.y + cos(head).toFloat() * a.length * 0.3f), pen, StrokeCap.Round)
+            drawLine(Color(a.color), tip, Offset(tip.x + sin(head).toFloat() * a.length * 0.3f, tip.y - cos(head).toFloat() * a.length * 0.3f), pen, StrokeCap.Round)
         }
     }
 }

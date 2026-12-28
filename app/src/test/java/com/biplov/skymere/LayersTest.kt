@@ -1,8 +1,15 @@
 package com.biplov.skymere
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -14,12 +21,14 @@ import com.biplov.skymere.data.Air
 import com.biplov.skymere.data.Grid
 import com.biplov.skymere.data.GridHour
 import com.biplov.skymere.data.GridPoint
+import com.biplov.skymere.map.ArrowMark
 import com.biplov.skymere.map.Bounds
 import com.biplov.skymere.map.Layer
 import com.biplov.skymere.map.Layers
 import com.biplov.skymere.map.MapScreen
 import com.biplov.skymere.map.Pixel
 import com.biplov.skymere.map.TileCache
+import com.biplov.skymere.map.drawWind
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -34,6 +43,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 import java.nio.file.Files
 import java.time.Duration
+import kotlin.math.cos
 
 /** The unix time of the first hour of the test grids, an ordinary morning. */
 private const val T0 = 1_700_000_000L
@@ -153,5 +163,86 @@ class MapScreenTest {
         ui.onNodeWithText("Model values, about 11 km apart").assertIsDisplayed()
         show(grid, view = Bounds(19.10, 19.00, 72.30, 73.30))
         ui.onAllNodesWithText("Model values, about 11 km apart").assertCountEquals(0)
+    }
+}
+
+/** The wind arrows as drawn on screen (S6 fix 1): the head's ink lies behind the tip with none beyond it, and the arrows for wind from the north and from the south mirror each other. */
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [35], qualifiers = PHONE)
+class WindArrowTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private var act: ActivityController<*>? = null
+    @After fun close() { act?.pause()?.stop()?.destroy(); act = null }
+
+    private val paper = 0xFFF3F0E8.toInt()
+
+    /** Two arrows of the layers' own painter: wind from the north at (200, 300), pointing south, and from the south at (200, 700), pointing north. */
+    private val marks = Layers.arrows(
+        Grid(listOf(GridPoint(0.0, 0.0, mapOf(T0 to hour(wind = 20.0, from = 0.0))), GridPoint(0.0, 1.0, mapOf(T0 to hour(wind = 20.0, from = 180.0)))), List(1) { T0 }, 0L),
+        T0, { if (it.lon == 0.0) Pixel(200f, 300f) else Pixel(200f, 700f) }, 200f,
+    )
+
+    /** The picture of a screen holding only the arrows, drawn the way MapDrawTest draws it. */
+    private fun shot(): Bitmap {
+        val s = Robolectric.buildActivity(ComponentActivity::class.java).setup(); act = s
+        s.get().setContent { Canvas(Modifier.fillMaxSize().background(Color(paper))) { drawWind(marks) } }
+        ui.waitForIdle(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle()
+        val v = s.get().window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(AndroidCanvas(b)); return b
+    }
+
+    /** True when the pixel is arrow rather than paper, past the antialiasing of the edge. */
+    private fun ink(b: Bitmap, x: Int, y: Int): Boolean {
+        val p = b.getPixel(x, y)
+        return Math.abs(((p shr 16) and 255) - 0xF3) + Math.abs(((p shr 8) and 255) - 0xF0) + Math.abs((p and 255) - 0xE8) > 24
+    }
+
+    /** The count of ink pixels in a window of the picture. */
+    private fun inkCount(b: Bitmap, x0: Int, x1: Int, y0: Int, y1: Int): Int {
+        var n = 0; for (y in y0..y1) for (x in x0..x1) if (ink(b, x, y)) n++; return n
+    }
+
+    /** The rows of the picture that hold ink in the arrows' column, split into the two arrows at the middle of the screen, so the probes need not know where the window put the content. */
+    private fun inkRows(b: Bitmap): Pair<List<Int>, List<Int>> {
+        val upper = ArrayList<Int>(); val lower = ArrayList<Int>()
+        for (y in 0 until b.height) {
+            var has = false; for (x in 120 until 280) if (ink(b, x, y)) { has = true; break }
+            if (has) { if (y < 520) upper += y else lower += y }
+        }
+        return upper to lower
+    }
+
+    /** The y of the widest row of ink in a window, the row the head fans out on. */
+    private fun widestRow(b: Bitmap, x0: Int, x1: Int, y0: Int, y1: Int): Int {
+        var best = y0; var bestWidth = -1
+        for (y in y0..y1) {
+            var min = -1; var max = -1
+            for (x in x0..x1) if (ink(b, x, y)) { if (min < 0) min = x; max = x }
+            if (min >= 0 && max - min > bestWidth) { bestWidth = max - min; best = y }
+        }
+        return best
+    }
+
+    /** The arrow for wind from the north points south, with the head's ink behind its tip and none beyond it (S6 fix 1). */
+    @Test fun theArrowheadInkLiesBehindTheTipAndNoneBeyondIt() {
+        assertEquals("wind from the north goes south", 180.0, marks[0].bearing, 0.0)
+        val b = shot(); val (upper, _) = inkRows(b); val len = marks[0].length
+        // The tail of the arrow is the plain end of the shaft in any version, so the tip lies one length and a round cap below the top of the tail's ink.
+        val tip = upper.first() + len + len / 7f / 2f
+        assertEquals("no ink beyond the tip, past the stroke's own cap", 0, inkCount(b, 150, 250, (tip + 18).toInt(), (tip + 90).toInt()))
+        assertTrue("ink behind the tip, the shaft and the head", inkCount(b, 150, 250, (tip - 60).toInt(), (tip - 18).toInt()) > 0)
+        assertTrue("the head fans out behind the tip, not beyond it", widestRow(b, 120, 280, upper.first(), upper.last()) < tip)
+    }
+
+    /** Wind from the north and from the south draw mirrored arrows: each head behind its own tip, on opposite sides of it (S6 fix 1). */
+    @Test fun windFromTheNorthAndFromTheSouthDrawMirroredArrows() {
+        assertEquals("wind from the south goes north", 360.0, marks[1].bearing, 0.0)
+        val b = shot(); val (upper, lower) = inkRows(b); val len = marks[0].length
+        // The tails are the plain ends of the shafts in any version, so each tip lies one length and a round cap from the far end of its tail's ink.
+        val tipA = upper.first() + len + len / 7f / 2f; val tipB = lower.last() - len - len / 7f / 2f
+        val wideA = widestRow(b, 120, 280, upper.first(), upper.last()).toFloat(); val wideB = widestRow(b, 120, 280, lower.first(), lower.last()).toFloat()
+        assertTrue("the southward arrow's head lies above its tip", wideA < tipA)
+        assertTrue("the northward arrow's head lies below its tip", wideB > tipB)
+        assertEquals("no ink beyond the northward arrow's tip", 0, inkCount(b, 150, 250, (tipB - 90).toInt(), (tipB - 18).toInt()))
+        val behindA = tipA - wideA; val behindB = wideB - tipB
+        assertTrue("the two heads lie the same distance behind their tips, mirrored", behindA > 15 && behindB > 15 && Math.abs(behindA - behindB) < 15)
     }
 }
