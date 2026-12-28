@@ -70,6 +70,10 @@ Skymere shows the weather as a small pixel-art picture. It changes with the city
 
 The app is in English.
 
+## The weather map
+
+The city menu opens **Map of the weather**: a map of the city that is open, over the scene, with the same place, day and hour. The layers for temperature, rain, wind and air quality are drawn from Open-Meteo, asked for a grid of points around the part of the map on screen. The radar layer shows the past two hours of rain and snow from RainViewer, on personal-use terms, and carries its credit "Weather data by RainViewer". The map tiles are OpenStreetMap's, © OpenStreetMap contributors, under the Open Database License, and every tile request names the app, as its policy asks. Everything is free and needs no key, and the map asks only while it is open, never in the background.
+
 ## Install
 
 1. Open [**GitHub Releases**](https://github.com/biplov13b/Skymere/releases) and download the newest `Skymere-<version>.apk`.
@@ -98,6 +102,8 @@ On Windows, use `gradlew.bat`. The first test run downloads Android files for Ro
 - **Scene:** adapted from [Pixel weather](https://chatcn.dev/docs/components/pixel-weather) by Aaditya Chowdhury, part of chatcn. The lake, light, weather effects, numerals and drag behavior come from there.
 - **Weather and land data:** [Open-Meteo.com](https://open-meteo.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - **Air quality:** [Copernicus Atmosphere Monitoring Service](https://atmosphere.copernicus.eu/), CAMS ENSEMBLE data provider, through Open-Meteo
+- **Map tiles and map data:** © [OpenStreetMap](https://www.openstreetmap.org/) contributors, under the [Open Database License](https://www.openstreetmap.org/copyright)
+- **Radar:** [RainViewer](https://www.rainviewer.com/), weather data by RainViewer, on personal and educational use
 - **Place names:** [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - **City of your internet connection:** [GeoJS](https://www.geojs.io/)
 - **Font:** [Instrument Sans](https://github.com/Instrument/instrument-sans), SIL Open Font License 1.1

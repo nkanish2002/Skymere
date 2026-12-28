@@ -10,6 +10,9 @@ Skymere has no ads, no sign-ups, no analytics and no trackers. It has no server 
 | Open-Meteo, air quality | The position of the city on screen | The same, if the saved values are older than 3 hours |
 | Open-Meteo, land and past weather | The position of the city and of 16 points up to 30 km around it | Once for a new city, to choose its landscape, and again later if that did not work |
 | Open-Meteo, place search | The text you type, from the second letter | While you type in the search field. "City I'm in" also looks up the name of the city it found |
+| Open-Meteo, map weather | The points of a grid around the part of the map on screen | Only while the map is open: a new grid is asked for when the map opens or you move to an area the last grid does not cover, at most once every half hour |
+| Open-Meteo, map air quality | The points of a grid around the part of the map on screen | Only while the map is open, and only when the map's saved air values are older than 3 hours |
+| [OpenStreetMap](https://www.openstreetmap.org/)'s tile server, and [RainViewer](https://www.rainviewer.com/)'s while the radar layer is on | The tile numbers of the parts of the map you look at, which say which areas those are and nothing else | Only while the map is open, as you move over it. The tiles stay in the app's cache |
 | [GeoJS](https://www.geojs.io/) | A request without any text or position. GeoJS works out a rough location from your internet address | When you skip the choice on the welcome page, open the app without a saved city, or tap "City I'm in", and the phone's location is off, not allowed or not found |
 | Android's address service, on most phones run by Google | Your location, rounded to about 1 km, to find the name of the city | Only when the phone's location is used, see below |
 | [GitHub](https://github.com/) | A request for the newest release of the app | Once a day when you open the app, or again after an hour if that did not work, and when you tap "Check for updates". If you allow notifications, about once a day also while the app is closed. You can switch the daily check, or only the notification, off in Settings. If you choose to download a new version, it comes from GitHub too |
@@ -25,10 +28,12 @@ Links in the app, such as those in About, open in your browser. From there the p
 - A widget shows the city you chose for it. The live wallpaper shows the city you chose for it, or the one open in the app. The weather notification and precipitation alerts are about the city open in the app. They never look up where you are.
 - If you have allowed location and have no saved city, the app uses it once when it opens, to find your first city.
 - The location is rounded to about 1 km. If a known town lies within 40 km, the app saves the position of that town. Otherwise it saves the rounded position.
+- The map never asks for your location and shows no "you are here" dot. Its requests only say which part of the map is on screen — the same area Open-Meteo already knows from the city's position.
 
 ## What stays on the phone
 
 - Your list of cities and the last forecast and air quality for each. They are in the app's private storage.
+- The map's tiles and radar images stay in the app's cache, which Android may clear when space is short. The last weather and air quality grids of the map are kept with the city like its other weather, and removed when the city is removed; the last radar index also stays in the app's storage.
 - The city of each widget, until you remove the widget, and the city of the live wallpaper if it has one of its own.
 - Your settings, which version of the app the last check found, whether you have been told about it, and whether you have seen what is new.
 - If you allow notifications: which city the last alert was for and when, and until when the weather notification stays away after you swiped it away.

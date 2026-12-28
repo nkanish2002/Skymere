@@ -52,12 +52,14 @@ The app asks these services for data while it runs. No data set is included in t
 
 | Service | Used for | License and credit |
 | :--- | :--- | :--- |
-| [Open-Meteo](https://open-meteo.com/) | Forecast, last year's weather, height of the land, place search | Data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Weather data by Open-Meteo.com. Values are rounded, and turned into pictures and short sentences. |
-| [Copernicus Atmosphere Monitoring Service](https://atmosphere.copernicus.eu/) | Air quality, through Open-Meteo | CAMS ENSEMBLE data provider |
+| [Open-Meteo](https://open-meteo.com/) | Forecast, last year's weather, height of the land, place search, and the map's grids of points | Data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Weather data by Open-Meteo.com. Values are rounded, and turned into pictures and short sentences. |
+| [Copernicus Atmosphere Monitoring Service](https://atmosphere.copernicus.eu/) | Air quality, through Open-Meteo, in the app and on the map | CAMS ENSEMBLE data provider |
 | [GeoNames](https://www.geonames.org/) | Place names, through Open-Meteo's search | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [GeoJS](https://www.geojs.io/) | City of the internet connection | [Terms of service](https://www.geojs.io/tos/) |
+| [OpenStreetMap](https://www.openstreetmap.org/) | Map tiles and map data for the weather map | © OpenStreetMap contributors. The data is under the [Open Database License](https://www.openstreetmap.org/copyright). Tiles come from the public tile server, every request names the app, and tiles stay in the app's cache |
+| [RainViewer](https://www.rainviewer.com/) | Radar images for the map's radar layer | The free API is for [personal and educational use only](https://www.rainviewer.com/api.html). Weather data by RainViewer |
 
-Open-Meteo's free service is for [non-commercial use](https://open-meteo.com/en/terms). If you build something commercial from this code, you need your own arrangement with them.
+Open-Meteo's free service is for [non-commercial use](https://open-meteo.com/en/terms). If you build something commercial from this code, you need your own arrangement with them. RainViewer's free API is for [personal and educational use only](https://www.rainviewer.com/api.html). The radar layer ships on that basis, this fork being for personal use; a public or paid build switches the layer off.
 
 ---
 
