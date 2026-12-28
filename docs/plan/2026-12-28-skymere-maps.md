@@ -14,6 +14,13 @@ The owner confirmed on 2026-12-27 that the Skymere fork is mostly for personal u
 4. **The highest zoom stays 16.** Personal volume makes 17 to 19 tolerable under the tile policy; 16 remains the cleaner default (decision 9.3).
 5. **Attribution and privacy stay as written.** The credit for OpenStreetMap and the link for Open-Meteo's CC BY 4.0 data are obligations whatever the use. Nothing in this plan needs a key or a registration.
 
+## Amendment v1.2, 2026-12-28: the grid is asked for on the pacing rule alone
+
+The map was built in S8 and its fix 1 with the grid on the app's existing `Pacing` rule and nothing else. Section 4.3 is amended in place to say so; its earlier text is in the history of this file.
+
+1. **No fetch for a view the last grid does not cover.** The page reports its view at its opening, every minute and when the camera comes to rest (`map/MapScreen.kt:272, 399, 405`), and `Pacing.due` alone decides whether a grid is asked for (`WeatherModel.kt:169-179`, `data/Store.kt:98-104`): with no grid on hand or one half an hour old, so while the map is open at most once every half hour, and after a failed ask the retry comes out after 1, 2, 4, 8, 16 or 30 minutes (`ModelTest.kt:134-153`). Panning or zooming out beyond the area the last grid covers fetches nothing sooner, and nothing in the app lets the user ask for a grid by hand. `PRIVACY.md` says the same.
+2. **A grid that follows the camera is a possible later feature, not shipped.** Asking sooner when the view leaves the area the last grid covers would mean more calls to Open-Meteo while the user pans, so it would need a limit of its own `[I]` (section 7, point 5). It is named here as an option and is not in this version.
+
 ## 0. Verdict
 
 1. **Map base: draw the map ourselves in a Compose `Canvas`, with raster tiles from OpenStreetMap's public tile server.** No library, no key, no cost, and the APK stays near its present 2.9 MB. osmdroid is the fallback if the gesture work overruns. MapLibre Android is not used in the first version: it would add 17 to 22 MB per CPU type to an app whose whole APK is 2.9 MB today.
@@ -163,7 +170,7 @@ Parsing lives beside `Forecast`: a missing value stays null and is drawn as miss
 
 ### 4.3 Caching and refresh
 
-- **Grids:** kept for the open place in memory and in one file per place in the store's form, the time of the fetch on the first line (`data/Store.kt:50`), so the map opens with the last grid. A new grid is fetched when the old one is 30 minutes old, by the existing `Pacing` rule (`data/Store.kt:87-93`). Panning or zooming out so that the old grid no longer covers the view fetches a new one, at most once per 30 minutes unless the user asks.
+- **Grids:** kept for the open place in memory and in one file per place in the store's form, the time of the fetch on the first line (`data/Store.kt:17, 56-59`), so the map opens with the last grid. While the map is open, a new grid is asked for at most once every half hour, by the existing `Pacing` rule (`data/Store.kt:98-104`, `WeatherModel.kt:169-179`): the page reports its view at its opening, every minute and when the camera comes to rest, and `Pacing.due` alone gates the ask — no grid on hand, or one half an hour old. After a failed ask the retry comes out after 1, 2, 4, 8, 16 or 30 minutes (`ModelTest.kt:134-153`). Moving to an area the last grid does not cover fetches nothing sooner, and the user cannot ask for a grid by hand (amendment v1.2).
 - **Tiles:** files under the app's cache directory, named by zoom, column and row. The first load of a screen is about 12 tiles of 20 to 40 KB `[I]`. A tile is used again while the server's `Cache-Control` or `Expires` says it is fresh; after that it is asked again with `If-None-Match` and `If-Modified-Since`, and an answer 304 keeps the file. When the server sends no expiry, 7 days is the minimum, as the policy requires. The cache is trimmed to 60 MB, oldest first, on a background thread. Android may clear the cache directory when space is short, which only costs a reload.
 - **Offline:** cached tiles and the saved grid are shown with "Updated 3 h ago" from `ageText` (`data/Forecast.kt:98-101`). With neither, one line says there is no map without a connection, in the wording of `Trouble.UNREACHABLE` (`data/Service.kt:18`).
 
