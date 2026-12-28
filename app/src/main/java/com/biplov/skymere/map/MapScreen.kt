@@ -50,6 +50,11 @@ import com.biplov.skymere.data.Radar
 import com.biplov.skymere.data.RadarIndex
 import com.biplov.skymere.data.Trouble
 import com.biplov.skymere.ui.LocalGrey
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.TextStyle as MonthName
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -64,14 +69,39 @@ private fun greyOf(color: Int): Int {
 }
 
 /**
+ * The scene's chosen day: its date on the place's own clock (design 4.6, "the same place, day and hour"). The map
+ * shows this day's weather and offers no other hour to the bar.
+ */
+class ChosenDay(val date: LocalDate, val zone: ZoneId)
+
+/**
+ * The chosen day's hours of a grid: their unix times in seconds, in the grid's order, and the clock they are read
+ * on. A grid kept from another day has none here, so the page draws nothing of it and the bar stays away until the
+ * answer for this day arrives (design 4.7: never a value of its own).
+ */
+class DayHours(val date: LocalDate, val times: List<Long>, private val zone: ZoneId) {
+    /** The clock hour of the hour at [at], 0 to 23. On a day when the clocks go back the second 1 am reads as the first one. */
+    fun hourOf(at: Int): Int = clock(times[at.coerceIn(0, times.lastIndex)])
+    /** The position of clock hour [hour] among the hours: the hour itself, the next one where the clock skipped it, or the last one of the day for the midnight that ends it. */
+    fun indexAt(hour: Int): Int = times.indexOfFirst { clock(it) >= hour }.takeIf { it >= 0 } ?: times.lastIndex
+    private fun clock(t: Long) = Instant.ofEpochMilli(t * 1000).atZone(zone).hour
+}
+
+/** The hours of [day] in the grid: those that fall on its date on [ChosenDay]'s clock, out of the seven days the service sends (design 4.2). */
+fun Grid.hoursOf(day: ChosenDay): DayHours = DayHours(day.date, times.filter { Instant.ofEpochMilli(it * 1000).atZone(day.zone).toLocalDate() == day.date }, day.zone)
+
+/**
  * The map page (design 4.6 and section 5): the tiles of [MapCanvas], the row of layer choices, the weather layers
  * drawn over the tiles, the radar layer of design 4.9, the resolution line of watchpoint 8, and the hour bar. The
- * state comes in as parameters — the grids, [selectedHour], [layer], [radar] — and every choice goes out as a
+ * state comes in as parameters — the grids, [day], [selectedHour], [layer], [radar] — and every choice goes out as a
  * callback, so the page is stateless and [MapPage] below keeps the page's state over the app's. The layers are
  * anchored the way [MapCanvas] anchors its tiles, on the north-west corner of [view]; when a later segment draws
  * the tiles from the camera, the layers must follow it.
  *
  * A missing grid, a missing hour or a value the service left out draws nothing, never a default colour (design 4.7).
+ * [day] is the scene's chosen day as it lies in the grid ([Grid.hoursOf]) and [selectedHour] a position among its
+ * hours: the layers read the grid at that hour and the bar offers those hours and no other (design 4.6, "the same
+ * place, day and hour").
  * [onCamera] carries the camera of [MapCanvas] out, so the host that wires the page can ask for a new grid when
  * the camera comes to rest. The credits the licences ask for ride here and are never hidden: [onCredit] for the
  * tiles' (design 4.8), [onRadarCredit] for the radar's while it is on, and [onWeatherCredit] for the weather data's.
@@ -83,6 +113,7 @@ fun MapScreen(
     cache: TileCache,
     grid: Grid?,
     airGrid: Grid?,
+    day: DayHours?,
     selectedHour: Int,
     layer: Layer?,
     onLayer: (Layer?) -> Unit,
@@ -122,15 +153,15 @@ fun MapScreen(
                 return Pixel((east * TileLoader.TILE_PX).toFloat(), ((t.y - first.y) * TileLoader.TILE_PX).toFloat())
             }
             val source = when (layer) { Layer.AIR -> airGrid; Layer.TEMPERATURE, Layer.RAIN, Layer.WIND, null -> grid }
-            val hour = source?.times?.getOrNull(selectedHour)
+            val time = day?.times?.getOrNull(selectedHour)
             val cell = source?.let { Layers.cellSide(it) { pixel(it) } }
             Canvas(Modifier.fillMaxSize()) {
                 fun shade(c: Int) = if (grey) greyOf(c) else c
                 when {
-                    // No grid, no hour for it, or no mapping: nothing is drawn, never a value of its own (design 4.7).
-                    source == null || hour == null || cell == null -> Unit
-                    layer == Layer.WIND -> drawWind(Layers.arrows(source, hour, { pixel(it) }, cell).map { it.copy(color = shade(it.color)) })
-                    layer != null -> drawFills(Layers.fills(source, hour, layer, { pixel(it) }, cell).map { it.copy(color = shade(it.color)) })
+                    // No grid, no hour of the chosen day for it, or no mapping: nothing is drawn, never a value of its own (design 4.7).
+                    source == null || time == null || cell == null -> Unit
+                    layer == Layer.WIND -> drawWind(Layers.arrows(source, time, { pixel(it) }, cell).map { it.copy(color = shade(it.color)) })
+                    layer != null -> drawFills(Layers.fills(source, time, layer, { pixel(it) }, cell).map { it.copy(color = shade(it.color)) })
                 }
             }
             // The radar layer rides over the tiles when the Radar chip is on and the flag carries it (design 4.9);
@@ -146,8 +177,8 @@ fun MapScreen(
                 TextStyle(ink, 11.sp),
             )
         }
-        // The hour bar (design section 5), shown when there are hours to choose.
-        grid?.times?.takeIf { it.isNotEmpty() }?.let { HourBar(it, selectedHour, ink, onHourSelected) }
+        // The hour bar (design section 5), shown when the chosen day has hours to choose.
+        day?.let { d -> d.times.takeIf { it.isNotEmpty() }?.let { HourBar(it, d.date, selectedHour.coerceIn(0, it.lastIndex), ink, onHourSelected) } }
     }
 }
 
@@ -162,15 +193,17 @@ private fun Chip(label: String, desc: String, on: Boolean, ink: Color, blue: Col
 
 /**
  * The hour bar along the bottom: a drag or a tap picks the hour, as it does on the scene (design section 5).
- * It is described for the screen reader with the hour it stands on, as watchpoint 11 and the house rule ask.
+ * It is described for the screen reader with the day it stands on and the hour it stands on, as watchpoint 11 and
+ * the house rule ask.
  */
 @Composable
-private fun HourBar(hours: List<Long>, selected: Int, ink: Color, onSelected: (Int) -> Unit, modifier: Modifier = Modifier) {
+private fun HourBar(hours: List<Long>, date: LocalDate, selected: Int, ink: Color, onSelected: (Int) -> Unit, modifier: Modifier = Modifier) {
     fun pick(x: Float, width: Float) { if (width > 0f) onSelected((x / width * hours.size).toInt().coerceIn(0, hours.lastIndex)) }
+    val day = "${date.dayOfMonth} ${date.month.getDisplayName(MonthName.FULL, Locale.ENGLISH)}"
     Box(Modifier.fillMaxWidth().height(36.dp).then(modifier)
         .pointerInput(hours.size) { detectHorizontalDragGestures { change, _ -> pick(change.position.x, size.width.toFloat()) } }
         .pointerInput(hours.size) { detectTapGestures { pick(it.x, size.width.toFloat()) } }
-        .semantics { contentDescription = "Hour of the day, hour ${selected + 1} of ${hours.size}. Drag or tap to choose the hour." }) {
+        .semantics { contentDescription = "Hour of the day, $day, hour ${selected + 1} of ${hours.size}. Drag or tap to choose the hour." }) {
         Canvas(Modifier.fillMaxSize()) {
             val y = size.height / 2f
             drawLine(ink.copy(alpha = .3f), Offset(8f, y), Offset(size.width - 8f, y), 2f, StrokeCap.Round)
@@ -290,14 +323,16 @@ fun updatedText(fetchedAt: Long, now: Long): String? {
 private const val HOUR_RETURN_MS = 3000L
 
 /**
- * The map as a page over the scene (design 4.6 and section 5, row S8): the scene's place and hour open it, the
+ * The map as a page over the scene (design 4.6 and section 5, row S8): the scene's place, day and hour open it, the
  * layer row, the hour bar and the radar chip keep their state here, and every choice is the page's own — the app's
  * state stays outside, and this is what [com.biplov.skymere.ui.App] composes over the covered scene.
  *
  * [hour] is the scene's hour at the opening; the hour bar then moves with the user's hand and, after a while,
  * walks back to [currentHour] — the scene's present hour, which moves on as the hours pass (design section 5: the
  * drag "returns to the present hour after a while", as it does on the scene). [place] keys the page's state, so
- * opening another city or reopening the map starts fresh.
+ * opening another city starts fresh, and [day] is the scene's chosen day (design 4.6, "the same place, day and
+ * hour"): the layers read the grids at that day's hours and the bar offers those and no other, so another day
+ * chosen in the scene re-indexes the page without another request.
  *
  * The grids come in as parameters: the page draws what it is given and nothing of its own (design 4.7), and a
  * call that failed with nothing on hand is said in [trouble]'s own words. The page hands the view it shows to
@@ -317,6 +352,7 @@ fun MapPage(
     modifier: Modifier = Modifier,
     grid: Grid? = null,
     airGrid: Grid? = null,
+    day: ChosenDay? = null,
     trouble: Trouble? = null,
     cache: TileCache? = null,
     radarTiles: RadarTiles? = null,
@@ -338,6 +374,9 @@ fun MapPage(
     var radarOn by remember(place.id) { mutableStateOf(false) }
     var hourOn by remember(place.id) { mutableIntStateOf(hour) }
     var zoom by remember(place.id) { mutableIntStateOf(OPEN_ZOOM) }
+    // The scene's chosen day picks its hours out of the grids (design 4.6): the bar offers them and each layer reads
+    // its grid at the one chosen. The hours are the weather grid's, or the air grid's when the weather call failed.
+    val hours = remember(grid, airGrid, day) { (grid ?: airGrid)?.let { g -> day?.let { g.hoursOf(it) } }?.takeIf { it.times.isNotEmpty() } }
     // Looking around the hours is a visit, as on the scene: after a while the bar walks back to the present hour,
     // and a drag within the while restarts the wait (design section 5, ui/SceneScreen.kt).
     val patience = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(HOUR_RETURN_MS, containsText = true, containsControls = true) ?: HOUR_RETURN_MS
@@ -366,9 +405,9 @@ fun MapPage(
             report(viewAt(LatLon(c.centerLat, c.centerLon), z, width, height), z)
         }
         MapScreen(
-            view, zoom, tiles, grid, airGrid, hourOn, layer,
+            view, zoom, tiles, grid, airGrid, hours, hours?.indexAt(hourOn) ?: 0, layer,
             { layer = it; radarOn = false }, // one at a time besides None: a weather layer, and None too, puts the radar down
-            { hourOn = it },
+            { at -> hours?.let { hourOn = it.hourOf(at) } },
             onCredit,
             radar = radarOn,
             onRadar = { radarOn = it; if (it) layer = null },

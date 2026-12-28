@@ -1,8 +1,9 @@
 package com.biplov.skymere
 
 // S8 — the map screen wired to the app state (design 4.6 and section 5, row S8): the page opens over the scene on
-// the scene's place and hour, the layer row and the radar chip are the page's own state, the grid of the view is
-// asked for once and arrives at the page (S8 fix 1), a failed call is said and draws nothing, the radar index refreshes on the app's pacing rule without resetting the loop and is
+// the scene's place, day and hour, the layer row and the radar chip are the page's own state, the grid of the view
+// is asked for once and arrives at the page (S8 fix 1), the scene's chosen day indexes it (S8 fix 2), a failed call
+// is said and draws nothing, the radar index refreshes on the app's pacing rule without resetting the loop and is
 // kept for the next opening, the tile ask is capped, and back closes the page.
 
 import android.os.Looper
@@ -13,20 +14,28 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.biplov.skymere.data.Grid
 import com.biplov.skymere.data.GridHour
+import com.biplov.skymere.data.GridParser
 import com.biplov.skymere.data.GridPoint
 import com.biplov.skymere.data.Pacing
 import com.biplov.skymere.data.Place
@@ -36,7 +45,9 @@ import com.biplov.skymere.data.RadarIndex
 import com.biplov.skymere.data.ServiceException
 import com.biplov.skymere.data.Trouble
 import com.biplov.skymere.map.Bounds
+import com.biplov.skymere.map.ChosenDay
 import com.biplov.skymere.map.Geo
+import com.biplov.skymere.map.hoursOf
 import com.biplov.skymere.map.MapPage
 import com.biplov.skymere.map.MapScreen
 import com.biplov.skymere.map.RadarTiles
@@ -49,6 +60,10 @@ import com.biplov.skymere.ui.App
 import java.io.IOException
 import java.nio.file.Files
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -77,7 +92,9 @@ class MapWiringTest {
         List(25) { i -> GridPoint(19.0 + (i / 5) * 0.02, 72.8 + (i % 5) * 0.02, List(3) { NOW_F / 1000 - 4 * 3_600L + it * 3_600L }.associateWith { GridHour(24.0 - i, 2.0, 8.0, 270.0, 60) }) },
         List(3) { NOW_F / 1000 - 4 * 3_600L + it * 3_600L }, NOW_F - 3 * 3_600_000L,
     )
-    private val BAR = "Hour of the day, hour 1 of 3. Drag or tap to choose the hour."
+    /** The day of those hours, read on the clock of the coordinate zero, where all three fall on 28 December 2026. */
+    private val DAY = ChosenDay(Instant.ofEpochMilli(NOW_F).atZone(ZoneOffset.UTC).toLocalDate(), ZoneOffset.UTC)
+    private val BAR = "Hour of the day, 28 December, hour 1 of 3. Drag or tap to choose the hour."
     private val SCRUBBER = "Radar frame, frame 13 of 13. Drag or tap to choose the frame."
 
     private fun show(content: @androidx.compose.runtime.Composable () -> Unit) {
@@ -101,13 +118,14 @@ class MapWiringTest {
     }
 
     private fun there(what: String) = { ui.onAllNodes(hasContentDescription(what, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    private fun hasClickLabel(t: String) = SemanticsMatcher("click label $t") { it.config.getOrNull(SemanticsActions.OnClick)?.label == t }
     private fun tileCache() = TileCache(Files.createTempDirectory("mapwiring").toFile(), { throw IOException("no network in tests") })
     private fun radarTiles() = RadarTiles(Files.createTempDirectory("mapwiringradar").toFile(), { null })
 
     /** The page opens on the scene's place and hour: the hour bar, the layer row with the radar chip behind it, and
      *  both credits the licences ask for (design 4.6, 4.8, section 5). */
     @Test fun thePageOpensOnTheScenesPlaceAndHour() {
-        show { MapPage(PLACE, 0, {}, grid = grid, cache = tileCache(), radarTiles = radarTiles(), fetchIndex = { null }, now = { NOW_F }) }
+        show { MapPage(PLACE, 0, {}, grid = grid, day = DAY, cache = tileCache(), radarTiles = radarTiles(), fetchIndex = { null }, now = { NOW_F }) }
         ui.onNodeWithContentDescription(BAR).assertIsDisplayed()
         ui.onNodeWithContentDescription("Temperature layer, tap to show").assertIsDisplayed()
         ui.onNodeWithContentDescription("Radar layer, tap to show").assertIsDisplayed()
@@ -123,7 +141,7 @@ class MapWiringTest {
         // The fixture read the way RadarTest reads it: a resource lookup off the interface thread, or from a
         // class outside the ScreenTest family, finds nothing under Robolectric.
         val indexJson = javaClass.getResource("/api/radar-maps.json")!!.readText()
-        show { MapPage(PLACE, 0, {}, grid = grid, cache = tileCache(), radarTiles = radarTiles(), fetchIndex = { indexJson }, now = { NOW_F }) }
+        show { MapPage(PLACE, 0, {}, grid = grid, day = DAY, cache = tileCache(), radarTiles = radarTiles(), fetchIndex = { indexJson }, now = { NOW_F }) }
         ui.onNodeWithContentDescription("Radar layer, tap to show").performClick()
         ui.onNodeWithContentDescription("Radar layer, shown").assertExists()
         until { ui.onAllNodesWithContentDescription(SCRUBBER).fetchSemanticsNodes().isNotEmpty() }
@@ -137,7 +155,7 @@ class MapWiringTest {
 
     /** When every tile ask fails, the map says so in one line and keeps the credit and the controls (design 4.7). */
     @Test fun theMapSaysWhenTheTilesDidNotLoad() {
-        show { MapScreen(Bounds(19.10, 19.00, 72.80, 72.85), 12, tileCache(), null, null, 0, null, {}, {}, {}) }
+        show { MapScreen(Bounds(19.10, 19.00, 72.80, 72.85), 12, tileCache(), null, null, null, 0, null, {}, {}, {}) }
         ui.onNodeWithText("Map tiles did not load").assertIsDisplayed()
         ui.onNodeWithContentDescription("© OpenStreetMap contributors, tap to open the OpenStreetMap copyright page").assertExists()
         ui.onNodeWithContentDescription("Weather data by Open-Meteo.com, tap to open open-meteo.com").assertExists()
@@ -161,13 +179,13 @@ class MapWiringTest {
     /** S8 fix 1 (design 4.3, 4.6): the map opened from the state asks the model for the weather of its view and
      *  for the air of it exactly once — through the page's own report of its view, with nothing of the grid
      *  injected, as in production — the taps on the layer row ask for nothing more, and the answer arrives at the
-     *  page as the hours on its bar and as the model's grids. */
+     *  page as the chosen day's hours on the bar and as the model's grids. */
     @Test fun theMapAsksForItsGridOnceAndTheAnswerArrivesAtThePage() {
         var grids = 0; var airs = 0; lateinit var asked: String
         val m = model(1, serve = { u -> when { isGridAir(u) -> airs++; isGrid(u) -> { grids++; asked = u }; else -> Unit }; null })
         val open = mutableStateOf(true)
         app(m, open)
-        until(there("Hour of the day, hour"))
+        until(there("Hour of the day, 24 December, hour"))
         assertEquals("one grid for the view", 1, grids); assertEquals("one air grid for it", 1, airs)
         assertEquals("the view's 25 places asked for in one call", 25, asked.substringAfter("latitude=").substringBefore('&').split(',').size)
         assertEquals("seven days, as the design's call", true, "forecast_days=7" in asked)
@@ -179,6 +197,28 @@ class MapWiringTest {
         assertEquals("the taps ask for nothing more", 1, grids); assertEquals(1, airs)
         assertNotNull("the grid is the model's", m.grid(m.current!!)); assertNotNull(m.airGrid(m.current!!)); assertNull(m.gridTrouble(m.current!!))
         ui.onAllNodesWithText("Can't reach the weather service").assertCountEquals(0)
+    }
+
+    /** S8 fix 2 (design 4.6, "the same place, day and hour"): the page shows the scene's chosen day — the bar
+     *  names it for the screen reader and offers its 24 hours — and a day chosen in the scene before the map is
+     *  opened again re-indexes the page to that day's hours with no second request. */
+    @Test fun theScenesChosenDayIndexesTheGrid() {
+        var grids = 0
+        val m = model(1, serve = { u -> if (isGrid(u) && "air-quality" !in u) grids++; null })
+        val open = mutableStateOf(true)
+        app(m, open); val a = act!!
+        until(there("Hour of the day, 24 December, hour")); until(there("of 24. Drag or tap to choose the hour."))
+        assertEquals(1, grids)
+        a.get().onBackPressedDispatcher.onBackPressed(); settle(); assertFalse(open.value)
+        // The week below the scene, opened as a finger opens it, and Saturday chosen in it; then the week is closed.
+        ui.onRoot().performTouchInput { click(Offset(centerX, bottom - with(ui.density) { 12.dp.toPx() })) }; settle(); settle()
+        ui.onNode(hasContentDescription("Saturday", substring = true) and hasClickLabel("Show this day")).performClick(); settle()
+        a.get().onBackPressedDispatcher.onBackPressed(); settle()
+        ui.onAllNodes(hasClickLabel("Show this day")).assertCountEquals(0)
+        open.value = true; settle()
+        until(there("Hour of the day, 26 December, hour")); until(there("of 24. Drag or tap to choose the hour."))
+        ui.onAllNodes(hasContentDescription("24 December", substring = true)).assertCountEquals(0)
+        assertEquals("another day is the same answer re-indexed, not another request", 1, grids)
     }
 
     /** S8 fix 1 (design 4.3, 4.7): a grid call that fails with nothing on hand is said in one line over the tiles,
@@ -201,7 +241,7 @@ class MapWiringTest {
     @Test fun theKeptRadarIndexOpensTheLayerAtOnceAndAFreshOneIsKept() {
         val json = javaClass.getResource("/api/radar-maps.json")!!.readText()
         var asked = 0; var kept: Pair<String, Long>? = null
-        @androidx.compose.runtime.Composable fun page(fetch: () -> String?, keptIndex: () -> RadarIndex?, at: () -> Long) = MapPage(PLACE, 0, {}, grid = grid, cache = tileCache(), radarTiles = radarTiles(), fetchIndex = { asked++; fetch() }, keptIndex = keptIndex, keepIndex = { t, time -> kept = t to time }, now = at)
+        @androidx.compose.runtime.Composable fun page(fetch: () -> String?, keptIndex: () -> RadarIndex?, at: () -> Long) = MapPage(PLACE, 0, {}, grid = grid, day = DAY, cache = tileCache(), radarTiles = radarTiles(), fetchIndex = { asked++; fetch() }, keptIndex = keptIndex, keepIndex = { t, time -> kept = t to time }, now = at)
         fun open() { ui.onNodeWithContentDescription("Radar layer, tap to show").performClick(); until { ui.onAllNodesWithContentDescription(SCRUBBER).fetchSemanticsNodes().isNotEmpty() }; settle() }
         show { page({ null }, { Radar.parse(json, NOW_F - 327_000L) }, { NOW_F }) } // offline, with the kept index fresh on its generated time
         open()
@@ -219,9 +259,9 @@ class MapWiringTest {
     }
 }
 
-/** The pieces of the wiring that are plain functions: the opening view, the index refresh that keeps the loop and
- *  paces on what it has, the capped tile ask, and the age of an old grid (design 4.3, 4.9, section 5; S7 review notes
- *  1 and 2, S8 review notes 3 and 4). */
+/** The pieces of the wiring that are plain functions: the opening view, the chosen day's hours of a grid, the
+ *  index refresh that keeps the loop and paces on what it has, the capped tile ask, and the age of an old grid
+ *  (design 4.2, 4.3, 4.6, 4.9, section 5; S7 review notes 1 and 2, S8 review notes 3 and 4). */
 class MapWiringUnitTest {
     /** The view opens on the place, a few degrees across at the city zoom, and across the antimeridian it comes
      *  out with its west east of its east, which the tile counter takes in its stride (design 4.6). The camera's
@@ -239,6 +279,33 @@ class MapWiringUnitTest {
         assertEquals("the view about a centre is the view about a place there", v, viewAt(com.biplov.skymere.map.LatLon(19.07, 72.88), 12, 1080f, 1920f))
         val moved = viewAt(com.biplov.skymere.map.LatLon(19.07, 73.0), 12, 1080f, 1920f)
         assertEquals(73.0, (moved.west + moved.east) / 2, 1e-6); assertEquals("as wide as before", v.lonSpan, moved.lonSpan, 1e-9)
+    }
+
+    /** The chosen day picks its hours out of the seven-day answer by the place's clock (design 4.2, 4.6): the real
+     *  saved answer of Mumbai gives 24 hours to each of its seven days and none to a day it does not hold; the
+     *  clock hour of the scene finds its hour, the next one where the clock skipped it, and the last for the
+     *  midnight that ends the day. */
+    @Test fun theChosenDayPicksItsHoursOutOfTheGrid() {
+        val g = GridParser.parse(javaClass.getResource("/api/grid-mumbai.json")!!.readText(), 0)
+        assertEquals(168, g.times.size)
+        val mumbai = ZoneId.of("Asia/Kolkata")
+        val first = Instant.ofEpochSecond(g.times.first()).atZone(mumbai).toLocalDate()
+        for (n in 0..6) {
+            val hours = g.hoursOf(ChosenDay(first.plusDays(n.toLong()), mumbai))
+            assertEquals("day $n", 24, hours.times.size)
+            assertEquals("its hours, in order", g.times.drop(n * 24).take(24), hours.times)
+            assertEquals("the clock hour is the position on an ordinary day", n * 7 % 24, hours.indexAt(n * 7 % 24))
+            assertEquals(23, hours.hourOf(23))
+        }
+        assertTrue("a day the answer does not hold has no hour", g.hoursOf(ChosenDay(first.plusDays(7), mumbai)).times.isEmpty())
+        assertTrue("…nor a day before it", g.hoursOf(ChosenDay(first.minusDays(1), mumbai)).times.isEmpty())
+        val noon = g.hoursOf(ChosenDay(first, mumbai)); assertEquals(23, noon.indexAt(24)); assertEquals("the midnight that ends the day stands on the last hour", 23, noon.hourOf(noon.indexAt(24)))
+        // The day the clocks go forward in London has 23 hours and no 1 am: the scene's 1 am stands on the 2 am that took its place.
+        val london = ZoneId.of("Europe/London"); val start = ZonedDateTime.of(2027, 3, 27, 0, 0, 0, 0, london).toEpochSecond()
+        val spring = Grid(listOf(GridPoint(51.5, 0.0, emptyMap())), List(72) { start + it * 3600L }, 0)
+        val lost = spring.hoursOf(ChosenDay(java.time.LocalDate.of(2027, 3, 28), london))
+        assertEquals(23, lost.times.size); assertEquals(0, lost.indexAt(0)); assertEquals(1, lost.indexAt(1)); assertEquals("the scene's 1 am stands on the 2 am that took its place", 2, lost.hourOf(lost.indexAt(1)))
+        val before = spring.hoursOf(ChosenDay(java.time.LocalDate.of(2027, 3, 27), london)); assertEquals(24, before.times.size); assertEquals(2, before.hourOf(before.indexAt(2)))
     }
 
     /** A refresh whose frames did not change keeps the old index — the same instance — so the playback loop and

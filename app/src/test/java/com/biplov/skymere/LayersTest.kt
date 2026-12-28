@@ -23,12 +23,15 @@ import com.biplov.skymere.data.GridHour
 import com.biplov.skymere.data.GridPoint
 import com.biplov.skymere.map.ArrowMark
 import com.biplov.skymere.map.Bounds
+import com.biplov.skymere.map.DayHours
 import com.biplov.skymere.map.Layer
 import com.biplov.skymere.map.Layers
 import com.biplov.skymere.map.MapScreen
 import com.biplov.skymere.map.Pixel
 import com.biplov.skymere.map.TileCache
 import com.biplov.skymere.map.drawWind
+import java.time.Instant
+import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -136,7 +139,7 @@ class MapScreenTest {
         act?.pause()?.stop()?.destroy() // one window at a time, so a test that shows twice does not see the first page
         val s = Robolectric.buildActivity(ComponentActivity::class.java).setup(); act = s
         // The tile fetch throws, so no test opens the network: the tiles stand in as placeholders and the layers draw over them.
-        s.get().setContent { MapScreen(view, 12, TileCache(Files.createTempDirectory("mapscreen").toFile(), { throw IOException("no network in tests") }), grid, grid, hour, layer, onLayer, onHour, {}) }
+        s.get().setContent { MapScreen(view, 12, TileCache(Files.createTempDirectory("mapscreen").toFile(), { throw IOException("no network in tests") }), grid, grid, grid?.let { DayHours(Instant.ofEpochSecond(T0).atZone(ZoneOffset.UTC).toLocalDate(), it.times, ZoneOffset.UTC) }, hour, layer, onLayer, onHour, {}) }
         ui.waitForIdle(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle()
     }
 
@@ -153,7 +156,7 @@ class MapScreenTest {
         ui.onNodeWithContentDescription("Temperature layer, shown").assertIsDisplayed()
         ui.onNodeWithContentDescription("Rain layer, tap to show").assertExists().performClick()
         ui.onNodeWithContentDescription("No layer, tap to show").assertExists().performClick()
-        ui.onNodeWithContentDescription("Hour of the day, hour 1 of 3. Drag or tap to choose the hour.").assertExists()
+        ui.onNodeWithContentDescription("Hour of the day, 14 November, hour 1 of 3. Drag or tap to choose the hour.").assertExists()
         assertEquals(listOf<Layer?>(Layer.RAIN, null), chosen)
     }
 
