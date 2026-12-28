@@ -33,6 +33,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.biplov.skymere.data.Grid
 import com.biplov.skymere.data.GridHour
 import com.biplov.skymere.data.GridParser
@@ -174,6 +177,21 @@ class MapWiringTest {
         settle()
         ui.onAllNodesWithContentDescription("Temperature layer, tap to show").assertCountEquals(0)
         ui.onAllNodesWithContentDescription("Radar layer, tap to show").assertCountEquals(0)
+    }
+
+    /** The page keeps clear of the system bars. The owner's run of the 1.3.0 build had the layer row drawn under the
+     *  status bar and the hour bar under the navigation bar. With a status bar 100 pixels tall and a navigation bar
+     *  50 handed to the window, the chips start below the one and the hour bar ends above the other. */
+    @Test fun thePageKeepsClearOfTheSystemBars() {
+        val m = model(1); val open = mutableStateOf(true); app(m, open); val a = act!!.get(); val decor = a.window.decorView
+        ui.onNodeWithContentDescription("Temperature layer, tap to show").assertIsDisplayed()
+        val bars = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 100, 0, 0)).setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 50)).build()
+        ViewCompat.dispatchApplyWindowInsets(decor, bars); settle()
+        val chips = ui.onNodeWithContentDescription("Temperature layer, tap to show").fetchSemanticsNode().boundsInRoot
+        assertTrue("the chips start at ${chips.top}", chips.top >= 100)
+        until(there("Hour of the day, 24 December, hour")); val bar = ui.onAllNodesWithContentDescription("Hour of the day, 24 December, hour", substring = true).fetchSemanticsNodes().first().boundsInRoot
+        assertTrue("the hour bar ends at ${bar.bottom} of ${decor.height}", bar.bottom <= decor.height - 50)
+        ui.onNodeWithContentDescription("© OpenStreetMap contributors, tap to open the OpenStreetMap copyright page").assertIsDisplayed()
     }
 
     /** S8 fix 1 (design 4.3, 4.6): the map opened from the state asks the model for the weather of its view and

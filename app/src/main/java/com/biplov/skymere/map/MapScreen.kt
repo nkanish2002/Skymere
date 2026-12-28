@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -384,7 +387,9 @@ fun MapPage(
         val present = currentHour()
         if (hourOn != present) { delay(patience); hourOn = currentHour() }
     }
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    // The page keeps clear of the system bars (owner's run of the 1.3.0 build: the layer row sat under the status bar
+    // and the hour bar under the navigation bar), as the settings page does; the scene behind shows in the strips.
+    BoxWithConstraints(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         // The view opens on the place at the city zoom (design 4.6). It is counted over the page's own size: the
         // chip row and the hour bar above and below the map area make the view a little taller than the map area,
         // so the place sits a little below the middle of the map area until a later segment draws from the camera,
