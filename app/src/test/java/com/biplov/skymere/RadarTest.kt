@@ -20,6 +20,7 @@ import com.biplov.skymere.map.RADAR_TICK_MS
 import com.biplov.skymere.map.RadarLayer
 import com.biplov.skymere.map.RadarPlayback
 import com.biplov.skymere.map.RadarTiles
+import com.biplov.skymere.map.TileLoader
 import com.biplov.skymere.map.coverageSaysNoRadar
 import org.json.JSONException
 import org.junit.After
@@ -216,12 +217,17 @@ class RadarLayerTest {
 
     /** The colour of the tile the enlarged-draw test draws, so its ink can be told from the paper. */
     private val RED = 0xFFCC3344.toInt()
+    /** The colour of the tile east of RED's in the grid-alignment test, so the edge between two tiles shows. */
+    private val BLUE = 0xFF3344CC.toInt()
+
+    /** The view every showing uses: Mumbai, straddling the zoom-7 tiles 89 and 90 either side of 73.125 E. */
+    private val VIEW = Bounds(19.35, 18.80, 72.57, 73.17)
 
     private fun show(zoom: Int, animated: Boolean? = null, index: RadarIndex? = this.index, onCredit: () -> Unit = {}, tileBytes: (String) -> ByteArray? = { null }) {
         act?.pause()?.stop()?.destroy() // one window at a time, so a test that shows twice does not see the first page
         val s = Robolectric.buildActivity(ComponentActivity::class.java).setup(); act = s
         // The tile fetch returns nothing by default, so no test opens the network; the enlarged-draw test hands it bytes to draw.
-        s.get().setContent { RadarLayer(Bounds(19.35, 18.80, 72.57, 73.17), zoom, index, RadarTiles(Files.createTempDirectory("radarlayer").toFile(), tileBytes), onCredit, animated = animated, now = 1_798_442_127_000L) }
+        s.get().setContent { RadarLayer(VIEW, zoom, index, RadarTiles(Files.createTempDirectory("radarlayer").toFile(), tileBytes), onCredit, animated = animated, now = 1_798_442_127_000L) }
         ui.waitForIdle(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle()
     }
 
@@ -316,6 +322,24 @@ class RadarLayerTest {
         val end = System.currentTimeMillis() + 15_000
         while (System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle(); if (cond()) return; Thread.sleep(10) }
         fail("waited for $what")
+    }
+
+    /** Past zoom 7 the enlarged zoom-7 tiles sit on the base map's own grid, pinned to the camera-zoom tile holding the view's north-west corner as [MapCanvas] pins its tiles, so the radar's edge at 73.125 E, between zoom-7 tiles 89 and 90, lands on the base map's own 73.125 E tile edge (design 4.9). */
+    @Test fun theEnlargedRadarSitsOnTheBaseMapGrid() {
+        val z = 11
+        // The zoom-7 tiles either side of 73.125 E, drawn in two colours so the edge between them shows on screen.
+        val west = Geo.tileOf(19.0, 73.125 - 0.001, Radar.MAX_ZOOM).x
+        show(z, animated = false, tileBytes = { solidPng(if (it.contains("/${Radar.MAX_ZOOM}/$west/")) RED else BLUE) })
+        val a = act!!.get() as ComponentActivity
+        untilDrawn("the enlarged tiles") { rowHasColor(shot(a), 200) }
+        val b = shot(a)
+        // A row below the caption at the top, so only tile ink is read.
+        val row = IntArray(b.width); b.getPixels(row, 0, row.size, 0, 200, row.size, 1)
+        // The base map's own 73.125 E edge: the camera-zoom tile whose west edge it is, placed as MapCanvas places a tile, from the camera-zoom tile holding the view's north-west corner.
+        val baseEdge = Math.floorMod(Geo.tileOf(19.0, 73.125, z).x - Geo.tileOf(VIEW.north, VIEW.west, z).x, Geo.tilesPerSide(z)) * TileLoader.TILE_PX
+        val radarEdge = row.indexOfFirst { it == BLUE }
+        assertEquals("the radar's 73.125 E edge sits on the base map's", baseEdge, radarEdge)
+        assertTrue("west of the edge is the western tile alone", row.take(radarEdge).all { it == RED })
     }
 
     /** With Android's animations off the newest frame stands still and there is nothing to play (design 4.9). */

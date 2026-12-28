@@ -244,13 +244,18 @@ fun RadarLayer(
 
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
-            // Placed as the base tiles are, by tile position from the view's north-west corner, but at the radar's
-            // own zoom: past the server's limit the zoom-7 tiles are drawn enlarged to the map's scale, smoothly (design 4.9).
-            val per = TileLoader.TILE_PX * (1 shl (zoom - radarZoom).coerceAtLeast(0))
-            val first = Geo.tileOf(view.north, view.west, radarZoom)
+            // Placed on the base map's own grid, which [MapCanvas] pins to the camera-zoom tile holding the view's
+            // north-west corner, but at the radar's own zoom: each zoom-7 tile sits where a camera-zoom tile at its
+            // place would, so the two line up pixel for pixel; past the server's limit the zoom-7 tiles are drawn
+            // enlarged to the map's scale, smoothly (design 4.9).
+            val z = zoom.coerceIn(0, TileSource.MAX_ZOOM)
+            val step = 1 shl (z - radarZoom).coerceAtLeast(0)
+            val per = TileLoader.TILE_PX * step
+            val anchor = Geo.tileOf(view.north, view.west, radarZoom)
+            val base = Geo.tileOf(view.north, view.west, z)
             for ((t, image) in loaded) {
-                val left = Math.floorMod(t.x - first.x, Geo.tilesPerSide(radarZoom)).toFloat() * per
-                val top = (t.y - first.y).toFloat() * per
+                val left = (Math.floorMod(t.x - anchor.x, Geo.tilesPerSide(radarZoom)) * step + anchor.x * step - base.x).toFloat() * TileLoader.TILE_PX
+                val top = ((t.y - anchor.y) * step + anchor.y * step - base.y).toFloat() * TileLoader.TILE_PX
                 image?.let {
                     translate(left, top) { drawImage(it.asImageBitmap(), IntOffset.Zero, IntSize(it.width, it.height), IntOffset.Zero, IntSize(per, per), filterQuality = FilterQuality.Medium) }
                 }
