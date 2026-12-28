@@ -71,6 +71,8 @@ class GridTest {
         val one = GridParser.parse("""{"latitude":-33.9,"longitude":18.4,"hourly":{"time":[100],"us_aqi":[50]}}""", 9)
         assertEquals(1, one.points.size); assertEquals(50, one.points[0].at(100L)!!.aqi); assertEquals("Good", Air.band(one.points[0].at(100L)!!.aqi!!)); assertNull(one.points[0].at(100L)!!.temp)
         for (bad in listOf("", "[]", "not json", """{"latitude":0,"longitude":0}""", """[{"latitude":0,"longitude":0,"hourly":{}}]""", """{"hourly":{"time":[]}}""", "17")) try { GridParser.parse(bad, 0); fail("no answer: $bad") } catch (e: JSONException) { /* as a forecast that is not one */ }
+        // A us_aqi entry that is neither null nor a number discards the whole answer, never reads as 0, "Good" on the United States scale (S5 review note 1).
+        try { GridParser.parse("""{"latitude":0,"longitude":0,"hourly":{"time":[100],"us_aqi":["abc"]}}""", 0); fail("a bad index") } catch (e: JSONException) { /* the answer is discarded, as Air.kt discards it */ }
     }
 
     /** One call carries the whole view: two comma-joined lists, a number for each place of the grid, in the documentation's form and with no key; the places saved on screen follow the grid's in the same lists. */

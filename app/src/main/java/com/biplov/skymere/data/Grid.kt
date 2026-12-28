@@ -69,7 +69,8 @@ object GridParser {
     }
 
     private fun hour(h: JSONObject, k: Int): GridHour {
-        val aqi = h.optJSONArray("us_aqi")?.let { if (k >= it.length() || it.isNull(k)) null else it.optInt(k) }
+        // getInt, not optInt: a us_aqi entry that is neither null nor a number throws, and the whole answer is discarded rather than read as 0, "Good" on the United States scale (S5 review note 1, as Air.kt does).
+        val aqi = h.optJSONArray("us_aqi")?.let { if (k >= it.length() || it.isNull(k)) null else it.getInt(k) }
         return GridHour(h.value("temperature_2m", k), h.value("precipitation", k), h.value("wind_speed_10m", k), h.value("wind_direction_10m", k), aqi)
     }
     /** A number of a list, or null where the service left it out or the list is shorter than the hours. */
