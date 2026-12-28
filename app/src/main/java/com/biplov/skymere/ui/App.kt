@@ -157,8 +157,14 @@ fun App(model: WeatherModel, updates: Updates? = null, launch: Launch? = null, m
         if ((scenes || carded) && four.isNotEmpty()) ChangeScene(four, place.scene, remember { motion.target }, grey, inksOf(motion, grey), maxHeight < 480.dp, { card.value }, { if (scenes) model.showScene(it) }) { scenes = false }
     }
     // The map as a page over the scene (design 4.6, row S8): the scene's own place and hour in, back closes it, and
-    // the city-menu row that opens it (S9, ui/CityMenu.kt) sets the state through [onMapOpen].
-    if (mapOpen) MapPage(place, motion.nearestHour, { context.web("https://www.openstreetmap.org/copyright") }, { context.web(Radar.LINK) }, { context.web("https://open-meteo.com/") }, cache = mapCache, fetchIndex = mapFetchIndex, currentHour = { motion.nearestHour })
+    // the city-menu row that opens it (S9, ui/CityMenu.kt) sets the state through [onMapOpen]. The grids are the model's
+    // (S8 fix 1): the page hands its view out and the model asks for the weather of that view on its pacing rule, keeps
+    // it for the place and hands it back, with a failure told when nothing is on hand. The radar index is kept by the
+    // model too, for the next opening (design 4.9). No place, no grid: the stand-in is not a place to ask about.
+    if (mapOpen) MapPage(place, motion.nearestHour, { context.web("https://www.openstreetmap.org/copyright") }, { context.web(Radar.LINK) }, { context.web("https://open-meteo.com/") },
+        cache = mapCache, fetchIndex = mapFetchIndex, currentHour = { motion.nearestHour },
+        grid = model.grid(place), airGrid = model.airGrid(place), trouble = model.gridTrouble(place),
+        onView = { v, z -> model.current?.let { model.refreshGrid(it, v, z) } }, keptIndex = { model.radar() }, keepIndex = { text, at -> model.keepRadar(text, at) })
     if (setup || paged) SettingsPage(model, updates, inksOf(motion, grey), setup, { page.value }, { setup = false; guide = Guide.AGAIN; leaving = false }, { lift.show(false); tell(); setup = false }) { setup = false }
     val settled = !curtain && guide == Guide.NONE && !model.greeting; val clear = settled && !open && !there && !scenes && !carded && !setup && !paged && !lift.open && !news && !sheeted && !mapOpen
     if (clear && model.news) LaunchedEffect(Unit) { delay(900); tell() }

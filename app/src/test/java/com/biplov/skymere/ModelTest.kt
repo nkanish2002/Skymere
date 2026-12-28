@@ -127,4 +127,35 @@ class ModelTest {
         time += 2 * 3_600_000; m.tick(); m.refreshAll(); settle(); assertEquals(got, airCalls); assertEquals(72, model().air(a)!!.at(time / 1000 - 151 * 60))
         m.open(b); settle(); assertNotNull(m.air(b)); m.remove(a); m.forgetRemoved(); settle(); assertNull(Store(dir).air(a.id)); assertNull(m.air(a))
     }
+
+    /** The map's grid (S8 fix 1, design 4.3): asked for once while fresh and again after half an hour, kept for the
+     *  place on disk so a new opening starts with it, shown on with its age when a call fails, and the failure told
+     *  only with nothing on hand and backed off like the rest; the air of the view has a rule of its own. */
+    @Test fun theGridOfAViewIsAskedForOnThePacingRuleAndKept() {
+        val view = com.biplov.skymere.map.Bounds(19.35, 18.80, 72.57, 73.17); var grids = 0; var airs = 0; var gridFail: Trouble? = null
+        fun make(dir: java.io.File = this.dir) = WeatherModel(Store(dir), Service { u -> when { isGridAir(u) -> { airs++; gridAnswer(air = true) }; isGrid(u) -> { grids++; gridFail?.let { throw ServiceException(it) }; gridAnswer() }; "air-quality" in u -> throw ServiceException(Trouble.UNREACHABLE); else -> text } }, { time }, queue).also { settle() }
+        val m = make(); m.open(a); settle(); assertEquals("no map open, nothing asked", 0, grids)
+        m.refreshGrid(a, view, 12); m.refreshGrid(a, view, 12); settle()
+        assertEquals("one ask for a view, however often it is reported", 1, grids); assertEquals(1, airs)
+        val g = m.grid(a)!!; assertEquals(25, g.points.size); assertEquals(168, g.times.size); assertEquals(time, g.fetchedAt); assertEquals(168, m.airGrid(a)!!.times.size)
+        assertNotNull(Store(dir).grid(a.id)); assertNotNull(Store(dir).gridAir(a.id)); assertFalse(m.loadingGrid(a)); assertNull(m.gridTrouble(a))
+        time += 29 * 60_000; m.refreshGrid(a, view, 12); settle(); assertEquals("fresh: not asked again", 1, grids)
+        time += 2 * 60_000; m.refreshGrid(a, view, 12); settle(); assertEquals("half an hour old: asked again", 2, grids); val g2 = m.grid(a)!!; assertEquals("the air changes slowly and is asked for far less often", 1, airs)
+        val again = make(); again.open(a); settle(); again.refreshGrid(a, view, 12); settle()
+        assertEquals("a new opening starts from the grid on disk", g2, again.grid(a)); assertNotNull("and the air grid too", again.airGrid(a)); assertEquals("fresh on disk, nothing asked", 2, grids); assertEquals(1, airs)
+        gridFail = Trouble.UNREACHABLE; time += 31 * 60_000; m.refreshGrid(a, view, 12); settle()
+        assertEquals("the call was made", 3, grids); assertEquals("the grid on hand stays", g2, m.grid(a)); assertNull("with a grid on hand the failure is not told", m.gridTrouble(a))
+        // Nothing on hand and a failure: told, and the next ask waits for the back-off.
+        val bare = make(Files.createTempDirectory("bare").toFile()); gridFail = Trouble.UNREACHABLE; bare.open(a); settle()
+        bare.refreshGrid(a, view, 12); settle(); assertEquals(4, grids); assertNull(bare.grid(a)); assertEquals(Trouble.UNREACHABLE, bare.gridTrouble(a))
+        time += 30_000; bare.refreshGrid(a, view, 12); settle(); assertEquals("the back-off holds", 4, grids)
+        time += 31_000; bare.refreshGrid(a, view, 12); settle(); assertEquals("and passes", 5, grids)
+    }
+
+    /** The radar index is kept for the next opening (design 4.9): what the model keeps comes back from it and from the disk. */
+    @Test fun theRadarIndexIsKeptForTheNextOpening() {
+        val json = javaClass.getResource("/api/radar-maps.json")!!.readText()
+        val m = model(); assertNull(m.radar()); m.keepRadar(json, 1234L); settle()
+        assertEquals(Radar.parse(json, 1234L), m.radar()); assertEquals(Radar.parse(json, 1234L), Store(dir).radar())
+    }
 }

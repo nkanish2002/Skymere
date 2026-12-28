@@ -34,10 +34,29 @@ internal val names = listOf("Shillong", "Llanfairpwllgwyngyllgogerychwyrndrobwll
 /** Air quality for the first three days only, as far as the real service reaches on a bad day. */
 internal val AIR = (0 until 72).let { h -> """{"hourly":{"time":[${h.joinToString { (1798050600L + it * 3600).toString() }}],"us_aqi":[${h.joinToString { (90 + it).toString() }}]}}""" }
 internal fun read(n: String) = ScreenTest::class.java.getResource("/api/$n.json")!!.readText()
-internal fun model(count: Int, fail: Trouble? = null, here: String = """{"city":"Leh","region":"Ladakh","country":"India","latitude":"34.17","longitude":"77.58"}""", new: Boolean = false, versions: List<News> = News.ALL, seen: Int = versions.last().number): WeatherModel {
+/** Whether a call is the map's grid of a view: many places asked for at once (design 4.2), of the weather or of the air. */
+internal fun isGrid(u: String) = "latitude=" in u && ',' in u.substringAfter("latitude=").substringBefore('&')
+internal fun isGridAir(u: String) = "air-quality" in u && isGrid(u)
+/**
+ * A grid answer for the map, in the service's form for many places (design 4.2): [places] places over a view about
+ * Mumbai, rows north to south, and [days] days of hours from the night of [NOW] on Mumbai's clock. With [air] the
+ * answer carries the index of the air alone, at 60 and up; otherwise the weather, where the temperature is 100 for
+ * each day of the answer plus the hour of the day, so a test can tell a day and an hour apart by the value drawn.
+ */
+internal fun gridAnswer(air: Boolean = false, places: Int = 25, days: Int = 7): String {
+    val hours = List(days * 24) { 1798050600L + it * 3600 }
+    fun one(n: Int): String {
+        val hourly = if (air) """"us_aqi":[${hours.indices.joinToString { (60 + n).toString() }}]""" else
+            """"temperature_2m":[${hours.indices.joinToString { "${it / 24 * 100 + it % 24}.$n" }}],"precipitation":[${hours.indices.joinToString { "0.0" }}],"wind_speed_10m":[${hours.indices.joinToString { "8.0" }}],"wind_direction_10m":[${hours.indices.joinToString { "270.0" }}]"""
+        return """{"latitude":${18.80 + (n / 5) * 0.1375},"longitude":${72.57 + (n % 5) * 0.15},"hourly":{"time":$hours,$hourly}}"""
+    }
+    return (0 until places).joinToString(",", "[", "]", transform = ::one)
+}
+/** [serve] is a test's own answer to a call, or null for the app's standard ones; it may throw a [ServiceException]. */
+internal fun model(count: Int, fail: Trouble? = null, here: String = """{"city":"Leh","region":"Ladakh","country":"India","latitude":"34.17","longitude":"77.58"}""", new: Boolean = false, versions: List<News> = News.ALL, seen: Int = versions.last().number, serve: ((String) -> String?)? = null): WeatherModel {
     val store = Store(Files.createTempDirectory("lake").toFile()); if (!new) store.save(Settings(welcomed = true, seen = seen))
     val texts = listOf("mumbai", "tromso", "mcmurdo").filter { "hourly" in read(it) }.map(::read); var n = 0
-    val m = WeatherModel(store, Service { u -> fail?.let { throw ServiceException(it) }; if ("search" in u) read("leh") else if ("geojs" in u) here else if ("air-quality" in u) AIR else synchronized(names) { texts[n++ % texts.size] } }, { NOW }, Dispatchers.Main, versions = versions)
+    val m = WeatherModel(store, Service { u -> fail?.let { throw ServiceException(it) }; serve?.invoke(u)?.let { return@Service it }; if ("search" in u) read("leh") else if ("geojs" in u) here else if (isGridAir(u)) gridAnswer(air = true) else if ("air-quality" in u) AIR else if (isGrid(u)) gridAnswer() else synchronized(names) { texts[n++ % texts.size] } }, { NOW }, Dispatchers.Main, versions = versions)
     val all = FAMOUS.take(3).map { it.place } + names.mapIndexed { i, x -> Place(50L + i, x, "Meghalaya", "India", 25.5 + i, 91.8) }
     for (p in all.take(count)) m.open(p); if (count > 0) m.open(all[0]); return m
 }

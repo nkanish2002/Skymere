@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.biplov.skymere.data.*
 import com.biplov.skymere.data.Place.Companion.NOWHERE
+import com.biplov.skymere.map.Bounds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -43,6 +44,8 @@ class WeatherModel(private val store: Store, private val service: Service, priva
     private val troubles = mutableStateMapOf<Long, Trouble>()
     private val asking = mutableStateMapOf<Long, Boolean>()
     private val pacing = HashMap<Long, Pacing>(); private val airPacing = HashMap<Long, Pacing>(); private val askingAir = HashSet<Long>()
+    private val grids = mutableStateMapOf<Long, Grid>(); private val airGrids = mutableStateMapOf<Long, Grid>(); private val gridTroubles = mutableStateMapOf<Long, Trouble>()
+    private val gridPacing = HashMap<Long, Pacing>(); private val airGridPacing = HashMap<Long, Pacing>(); private val askingGrid = HashSet<Long>(); private val askingAirGrid = HashSet<Long>()
     private var left = 0L
 
     init {
@@ -51,9 +54,17 @@ class WeatherModel(private val store: Store, private val service: Service, priva
         val others = places.filter { it != current }
         viewModelScope.launch { for (p in places.toList()) { val a = withContext(io) { store.air(p.id) }; if (a != null && p.id !in airs) airs[p.id] = a } }
         viewModelScope.launch { for (p in others) { val f = withContext(io) { store.forecast(p.id) }; if (f != null && p.id !in forecasts) forecasts[p.id] = f } }
+        viewModelScope.launch { val p = current ?: return@launch; val (g, a) = withContext(io) { store.grid(p.id) to store.gridAir(p.id) }; g?.let { grids[p.id] = it }; a?.let { airGrids[p.id] = it } } // the map opens with the last grid, not without
     }
 
     fun forecast(p: Place) = forecasts[p.id]
+    /** The weather of the map's last view of [p] (design 4.3), or null until one arrives. */
+    fun grid(p: Place) = grids[p.id]
+    /** The air quality of the same view, or null: it comes from a service of its own and may fail on its own. */
+    fun airGrid(p: Place) = airGrids[p.id]
+    /** Why the map of [p] has no weather: the grid call failed and no saved grid is there to show (design 4.7). Null with a grid on hand, however old. */
+    fun gridTrouble(p: Place) = gridTroubles[p.id]
+    fun loadingGrid(p: Place) = p.id in askingGrid
     /** Null until it arrives, or when that service is out of reach. Everything else works without it. */
     fun air(p: Place) = airs[p.id]
     fun trouble(p: Place) = troubles[p.id]
@@ -100,7 +111,7 @@ class WeatherModel(private val store: Store, private val service: Service, priva
         remember()
     }
     fun undoRemove() { val (at, p) = removed ?: return; removed = null; if (!saved(p)) places.add(at.coerceAtMost(places.size), p); if (current == null) { current = p; visit++ }; remember(); refresh(p) }
-    fun forgetRemoved() { removed?.let { (_, p) -> if (!saved(p)) { forecasts -= p.id; airs -= p.id; troubles -= p.id; viewModelScope.launch(io) { store.forget(p.id) } } }; removed = null }
+    fun forgetRemoved() { removed?.let { (_, p) -> if (!saved(p)) { forecasts -= p.id; airs -= p.id; troubles -= p.id; grids -= p.id; airGrids -= p.id; gridTroubles -= p.id; viewModelScope.launch(io) { store.forget(p.id) } } }; removed = null }
     /** Moves a place to another position in the list. */
     fun moveTo(p: Place, to: Int) { val from = places.indexOfFirst { it.id == p.id }; if (from >= 0) move(p, to - from) }
     /** Moves a place [by] steps in the list. */
@@ -145,6 +156,43 @@ class WeatherModel(private val store: Store, private val service: Service, priva
             catch (e: ServiceException) { pace.failed(clock()) } finally { askingAir -= p.id }
         }
     }
+
+    /**
+     * Asks for the weather of a view of the map around [p], the view and zoom the page shows, when it is time by the
+     * [Pacing] rule: half an hour after the last answer, as the forecast is asked for (design 4.3). So the page may ask
+     * at its opening, when the camera comes to rest and every minute it stays open, and nothing goes out before it is
+     * time. The last grid of the place is kept (data/Store.kt, grid-<id>.json) and shown with its age until a new one
+     * arrives, so the map opens with weather and a failure costs nothing that was there: without any grid a failure
+     * is told through [gridTrouble], never a value of its own (design 4.7). The air quality of the view is asked for on
+     * its own rule, [Pacing.AIR], and quietly as [refreshAir]: a failure there draws nothing.
+     */
+    fun refreshGrid(p: Place, view: Bounds, zoom: Int) {
+        if (p.id in askingGrid) return
+        askingGrid += p.id; val pace = gridPacing.getOrPut(p.id) { Pacing() }
+        viewModelScope.launch {
+            try {
+                val kept = grids[p.id] ?: withContext(io) { store.grid(p.id) }?.also { grids[p.id] = it } // the last grid opens the map while a new one is on its way
+                if (pace.due(kept?.fetchedAt, clock())) {
+                    val g = withContext(io) { val text = service.grid(view, zoom); val at = clock(); try { GridParser.parse(text, at) } catch (e: Exception) { throw ServiceException(Trouble.FAULT, e) }.also { store.saveGrid(p.id, text, at) } }
+                    grids[p.id] = g; gridTroubles -= p.id; pace.worked(); now = clock()
+                }
+            } catch (e: ServiceException) { if (grids[p.id] == null) gridTroubles[p.id] = e.trouble; pace.failed(clock()) } finally { askingGrid -= p.id } // a grid on hand is shown with its age, whatever came of the call
+        }
+        if (p.id in askingAirGrid) return
+        askingAirGrid += p.id; val air = airGridPacing.getOrPut(p.id) { Pacing() }
+        viewModelScope.launch {
+            try {
+                val kept = airGrids[p.id] ?: withContext(io) { store.gridAir(p.id) }?.also { airGrids[p.id] = it }
+                if (!air.due(kept?.fetchedAt, clock(), Pacing.AIR)) return@launch
+                airGrids[p.id] = withContext(io) { val text = service.gridAir(view, zoom); val at = clock(); try { GridParser.parse(text, at) } catch (e: Exception) { throw ServiceException(Trouble.FAULT, e) }.also { store.saveGridAir(p.id, text, at) } }; air.worked()
+            } catch (e: ServiceException) { air.failed(clock()) } finally { askingAirGrid -= p.id }
+        }
+    }
+
+    /** The last radar index, kept like the grids so the radar layer opens at once (design 4.9), or null without a usable one. None is read in a build without the radar. Reads a file, so never on the interface thread. */
+    fun radar(): RadarIndex? = if (Radar.enabled) store.radar() else null
+    /** Keeps a fresh radar index for the next opening. Does nothing in a build without the radar. */
+    fun keepRadar(text: String, fetchedAt: Long) { if (Radar.enabled) viewModelScope.launch(io) { store.saveRadar(text, fetchedAt) } }
 
     /** Finds out about the land around a place, once. Until that works, a guess from the latitude has to do. */
     private suspend fun learn(p: Place) {

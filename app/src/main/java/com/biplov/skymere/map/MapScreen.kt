@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import com.biplov.skymere.data.Pacing
 import com.biplov.skymere.data.Place
 import com.biplov.skymere.data.Radar
 import com.biplov.skymere.data.RadarIndex
+import com.biplov.skymere.data.Trouble
 import com.biplov.skymere.ui.LocalGrey
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -106,7 +108,8 @@ fun MapScreen(
             // Radar rides in the row behind the flag (design 2.2, decision 9.4): a public or paid build never sees
             // it. One is on at a time besides None — [MapPage] keeps the weather layer and the radar in step.
             if (Radar.enabled) Chip("Radar", "Radar layer${if (radar) ", shown" else ", tap to show"}", radar, ink, blue, paper, { onRadar(true) })
-            Chip("None", "No layer${if (layer == null) ", shown" else ", tap to show"}", layer == null, ink, blue, paper, { onLayer(null) })
+            // None is not on offer while the radar is up (S8 review note 5): the radar's own chip puts it down, and None would read as shown when it is not.
+            if (!radar) Chip("None", "No layer${if (layer == null) ", shown" else ", tap to show"}", layer == null, ink, blue, paper, { onLayer(null) })
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             MapCanvas(view, zoom, cache, onCredit = onCredit, modifier = Modifier.fillMaxSize(), onCamera = onCamera)
@@ -177,28 +180,35 @@ private fun HourBar(hours: List<Long>, selected: Int, ink: Color, onSelected: (I
 }
 
 /**
- * The zoom the map opens at (design 4.6, "[I] about 60 km across"): a phone screen shows about 20 km at zoom 12 and
- * about 80 km at zoom 11, and the view of zoom 11 (about 50 tiles on a phone) passes the loader's 40-tile cap and
- * would leave the foot of the map a placeholder until S4's camera keeps views within reason — so the page opens at
- * the zoom whose whole view fits the cap, and the 60 km intent waits for that segment.
+ * The zoom the map opens at (design 4.6, "[I] about 60 km across"): 1080 pixels are about 41 km across at the equator
+ * at zoom 12, the nearest whole zoom to that intent, and about twice it at zoom 11. The tile count of the opening
+ * view does not depend on the zoom — [viewAt] sizes the view in pixels and every zoom draws its tiles at the same
+ * 256 pixels — so a 1080 by 2400 pixel view covers some 50 to 55 tiles at zoom 11, 12 and 13 alike, and the loader
+ * asks for its cap of 40 ([TileLoader.MAX_TILES]), leaving the foot of such a page a placeholder. That shortfall is the
+ * S3 cap against the size of the page, which is counted whole with the chip row and the hour bar, and it waits for
+ * the segment that draws the tiles from the camera and keeps views within reason; it is no reason to prefer one
+ * zoom over another.
  */
 const val OPEN_ZOOM = 12
 
+/** The view the map opens on (design 4.6): [place] at the middle, the ground [widthPx] by [heightPx] pixels across and down at [zoom], as [viewAt] lays it out about a place. */
+fun viewAt(place: Place, zoom: Int, widthPx: Float, heightPx: Float): Bounds = viewAt(LatLon(place.lat, place.lon), zoom, widthPx, heightPx)
+
 /**
- * The view the map opens on (design 4.6): [place] at the middle, the ground [widthPx] by [heightPx] pixels across
- * and down at [zoom]. A 256-pixel tile is one tile unit at every zoom, so a pixel is worth 1/256 of a tile unit
- * whatever the zoom, and the place sits at the middle of the view to the pixel in longitude and within a hair of
- * it in latitude, for the Mercator projection is not symmetric about an arbitrary latitude. A view across the
- * antimeridian comes out with its [Bounds.west] east of its [Bounds.east], which [Geo.tilesCovering] and
- * [TileLoader.tilesFor] both take in their stride.
+ * The view with [centre] at the middle, the ground [widthPx] by [heightPx] pixels across and down at [zoom]. A
+ * 256-pixel tile is one tile unit at every zoom, so a pixel is worth 1/256 of a tile unit whatever the zoom, and the
+ * centre sits at the middle of the view to the pixel in longitude and within a hair of it in latitude, for the
+ * Mercator projection is not symmetric about an arbitrary latitude. A view across the antimeridian comes out with
+ * its [Bounds.west] east of its [Bounds.east], which [Geo.tilesCovering] and [TileLoader.tilesFor] both take in
+ * their stride.
  */
-fun viewAt(place: Place, zoom: Int, widthPx: Float, heightPx: Float): Bounds {
+fun viewAt(centre: LatLon, zoom: Int, widthPx: Float, heightPx: Float): Bounds {
     val z = zoom.coerceIn(0, TileSource.MAX_ZOOM)
-    val centre = Geo.project(place.lat, place.lon, z)
+    val c = Geo.project(centre.lat, centre.lon, z)
     val half = (widthPx.toDouble() / (2 * TileLoader.TILE_PX))
     val drop = (heightPx.toDouble() / (2 * TileLoader.TILE_PX))
-    val nw = Geo.unproject(centre.x - half, centre.y - drop, z)
-    val se = Geo.unproject(centre.x + half, centre.y + drop, z)
+    val nw = Geo.unproject(c.x - half, c.y - drop, z)
+    val se = Geo.unproject(c.x + half, c.y + drop, z)
     return Bounds(nw.lat, se.lat, nw.lon, se.lon)
 }
 
@@ -206,38 +216,57 @@ fun viewAt(place: Place, zoom: Int, widthPx: Float, heightPx: Float): Bounds {
  * The index a refresh stands on (S7 review note 1): the fresh one only when its frames actually changed, so a
  * refresh whose frames are the same keeps the old index — the same instance — and neither the playback loop nor
  * the scrubber resets under the user's hand. The first index stands as it is; a null answer keeps what was there.
+ * A new host counts as a change (S8 review note 4): the same frames served from elsewhere are asked for there, not
+ * from the host that no longer serves them.
  */
 fun keptRadarIndex(old: RadarIndex?, fresh: RadarIndex?): RadarIndex? = when {
     fresh == null -> old
     old == null -> fresh
-    old.frames == fresh.frames && old.past == fresh.past && old.nowcast == fresh.nowcast -> old
+    old.host == fresh.host && old.frames == fresh.frames && old.past == fresh.past && old.nowcast == fresh.nowcast -> old
     else -> fresh
 }
 
 /**
+ * What the next ask for the index is paced on, in milliseconds (design 4.9: when its generated time is ten minutes
+ * old): the generated time, or, for an index that came without one, the time it was fetched (S8 review note 3) —
+ * so an answer that names no generated time is still not asked for again every minute the map is open.
+ */
+fun radarPacedOn(index: RadarIndex): Long = if (index.generated > 0) index.generated * 1000 else index.fetchedAt
+
+/** The patience before the camera is taken to have come to rest, after its last move. */
+private const val CAMERA_IDLE_MS = 500L
+/** How often the page repeats its view to the app while it is open; the app's pacing rule decides whether anything is asked for. */
+private const val GRID_LOOK_MS = 60_000L
+
+/**
  * The radar index of the page (design 4.9), refreshed on the app's own [Pacing] rule with the radar's ten-minute
- * freshness ([Radar.FRESH]): asked for at once so the layer opens at the start, then again once its generated time
- * is ten minutes old, backing off after a failure as the rest of the app does. The index is only swapped when its
- * frames actually changed ([keptRadarIndex]), so a refresh cannot reset the playback loop or jump the scrubber.
- * Null when the flag is off — then no request is ever made (design 2.2) — and while there is no index.
+ * freshness ([Radar.FRESH]): the index kept on disk, through [kept], opens the layer at once — offline too — and
+ * paces the first ask as a fresh one is paced; then the index is asked for again once what it stands on is ten
+ * minutes old, backing off after a failure as the rest of the app does. Every fresh answer is handed to [keep]
+ * with its fetch time for the next opening. The index is only swapped when its frames actually changed
+ * ([keptRadarIndex]), so a refresh cannot reset the playback loop or jump the scrubber. Null when the flag is off —
+ * then no request is ever made and nothing is read (design 2.2) — and while there is no index.
  */
 @Composable
-fun rememberRadarIndex(fetchIndex: () -> String?, now: () -> Long = System::currentTimeMillis): RadarIndex? {
+fun rememberRadarIndex(fetchIndex: () -> String?, now: () -> Long = System::currentTimeMillis, kept: () -> RadarIndex? = { null }, keep: (String, Long) -> Unit = { _, _ -> }): RadarIndex? {
     if (!Radar.enabled) return null
     var index by remember { mutableStateOf<RadarIndex?>(null) }
-    LaunchedEffect(fetchIndex, now) {
+    LaunchedEffect(fetchIndex, now, kept, keep) {
         val pacing = Pacing()
-        var generatedAt: Long? = null // the generated time of the index on hand, in milliseconds; null while there is none
+        val saved = try { withContext(Dispatchers.IO) { kept() } } catch (e: Exception) { null } // the store counts a damaged file as missing; nothing else may stop the layer
+        index = keptRadarIndex(null, saved)
+        var stoodOn = saved?.let(::radarPacedOn) // what the ask is paced on, in milliseconds; null while there is no index
         while (true) {
             val t = now()
-            if (pacing.due(generatedAt, t, Radar.FRESH)) {
+            if (pacing.due(stoodOn, t, Radar.FRESH)) {
                 val text = try { withContext(Dispatchers.IO) { fetchIndex() } } catch (e: Exception) { null }
-                val fresh = text?.let { try { Radar.parse(it, t) } catch (e: JSONException) { null } }
+                val fresh = try { text?.let { Radar.parse(it, t) } } catch (e: JSONException) { null }
                 if (fresh == null) pacing.failed(now())
                 else {
                     pacing.worked()
                     index = keptRadarIndex(index, fresh)
-                    generatedAt = fresh.generated * 1000
+                    stoodOn = radarPacedOn(fresh)
+                    try { withContext(Dispatchers.IO) { keep(text!!, fresh.fetchedAt) } } catch (e: Exception) { null } // kept for the next opening only; a disk that cannot take it loses nothing now
                 }
             }
             delay(60_000) // looked over once a minute; the pacing rule decides when the ask goes out
@@ -267,12 +296,16 @@ private const val HOUR_RETURN_MS = 3000L
  *
  * [hour] is the scene's hour at the opening; the hour bar then moves with the user's hand and, after a while,
  * walks back to [currentHour] — the scene's present hour, which moves on as the hours pass (design section 5: the
- * drag "returns to the present hour after a while", as it does on the scene). [place] and [hour] key the page's
- * state, so opening another city or reopening the map starts fresh.
+ * drag "returns to the present hour after a while", as it does on the scene). [place] keys the page's state, so
+ * opening another city or reopening the map starts fresh.
  *
- * The grids come in as parameters: the page draws what it is given and nothing of its own (design 4.7). The tile
- * cache and the radar tiles live in the app's own cache directories, one per source, and [fetchIndex] is the radar
- * index answer, [Radar.fetch] in production — all injectable, so tests never open the network.
+ * The grids come in as parameters: the page draws what it is given and nothing of its own (design 4.7), and a
+ * call that failed with nothing on hand is said in [trouble]'s own words. The page hands the view it shows to
+ * [onView] — at its opening, every minute it stays open and when the camera comes to rest somewhere else — and the
+ * app asks for the grid of that view on its own pacing rule (design 4.3). The tile cache and the radar tiles live
+ * in the app's own cache directories, one per source; [fetchIndex] is the radar index answer, [Radar.fetch] in
+ * production, and [keptIndex] and [keepIndex] the app's copy of it for the next opening (design 4.9) — all
+ * injectable, so tests never open the network.
  */
 @Composable
 fun MapPage(
@@ -284,17 +317,21 @@ fun MapPage(
     modifier: Modifier = Modifier,
     grid: Grid? = null,
     airGrid: Grid? = null,
+    trouble: Trouble? = null,
     cache: TileCache? = null,
     radarTiles: RadarTiles? = null,
     fetchIndex: (() -> String?)? = null,
+    keptIndex: (() -> RadarIndex?)? = null,
+    keepIndex: ((String, Long) -> Unit)? = null,
     now: () -> Long = System::currentTimeMillis,
     currentHour: () -> Int = { hour },
+    onView: (Bounds, Int) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     // The tiles and the radar index live in the app's own cache directories, one per source (design 2.3, 4.9).
     val tiles = cache ?: remember { TileCache(File(context.cacheDir, "tiles")) }
     val radar = radarTiles ?: remember { RadarTiles(File(context.cacheDir, "radar")) }
-    val index = rememberRadarIndex(fetchIndex ?: { Radar.fetch() }, now)
+    val index = rememberRadarIndex(fetchIndex ?: { Radar.fetch() }, now, keptIndex ?: { null }, keepIndex ?: { _, _ -> })
     val grey = LocalGrey.current
     val ink = if (grey) Color(0xFF2B2B2B) else Color(0xFF23303A)
     var layer by remember(place.id) { mutableStateOf<Layer?>(null) }
@@ -313,7 +350,21 @@ fun MapPage(
         // chip row and the hour bar above and below the map area make the view a little taller than the map area,
         // so the place sits a little below the middle of the map area until a later segment draws from the camera,
         // which knows the true canvas size.
-        val view = with(LocalDensity.current) { viewAt(place, zoom, maxWidth.toPx(), maxHeight.toPx()) }
+        val density = LocalDensity.current
+        val width = with(density) { maxWidth.toPx() }; val height = with(density) { maxHeight.toPx() }
+        val view = viewAt(place, zoom, width, height)
+        // The view goes out at the opening and every minute while the page is open; the app's pacing rule decides
+        // whether a grid is asked for (design 4.3). The camera's own view goes out once the camera has come to rest
+        // after a move, as the view about its centre at its zoom, the same size on the screen.
+        val report by rememberUpdatedState(onView)
+        LaunchedEffect(view, zoom) { while (true) { report(view, zoom); delay(GRID_LOOK_MS) } }
+        var camera by remember(view, zoom) { mutableStateOf<Camera?>(null) }
+        LaunchedEffect(camera) {
+            val c = camera ?: return@LaunchedEffect
+            delay(CAMERA_IDLE_MS)
+            val z = c.zoom.roundToInt().coerceIn(0, TileSource.MAX_ZOOM)
+            report(viewAt(LatLon(c.centerLat, c.centerLon), z, width, height), z)
+        }
         MapScreen(
             view, zoom, tiles, grid, airGrid, hourOn, layer,
             { layer = it; radarOn = false }, // one at a time besides None: a weather layer, and None too, puts the radar down
@@ -325,7 +376,11 @@ fun MapPage(
             radarTiles = radar,
             onRadarCredit = onRadarCredit,
             onWeatherCredit = onWeatherCredit,
+            onCamera = { camera = it },
         )
+        // No weather and a call that failed: one line says so, in the trouble's own words (design 4.3, 4.7). A grid
+        // on hand is shown with its age instead, below. The top end is the weather's own place, where nothing else sits.
+        if (grid == null && trouble != null) BasicText(trouble.says, Modifier.align(Alignment.TopEnd).padding(6.dp), TextStyle(ink, 10.sp))
         // The age of an old grid (design section 5). The bottom strip is the attribution's own (design 4.8: never
         // hidden), so this rides at the top end, where nothing else sits.
         grid?.let { g -> updatedText(g.fetchedAt, now())?.let { BasicText(it, Modifier.align(Alignment.TopEnd).padding(6.dp), TextStyle(ink, 10.sp)) } }
