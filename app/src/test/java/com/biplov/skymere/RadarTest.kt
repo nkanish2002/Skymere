@@ -15,6 +15,7 @@ import com.biplov.skymere.BuildConfig
 import com.biplov.skymere.data.*
 import com.biplov.skymere.map.Bounds
 import com.biplov.skymere.map.Geo
+import com.biplov.skymere.map.RADAR_TICK_MS
 import com.biplov.skymere.map.RadarLayer
 import com.biplov.skymere.map.RadarPlayback
 import com.biplov.skymere.map.RadarTiles
@@ -219,6 +220,38 @@ class RadarLayerTest {
         ui.onNodeWithContentDescription("Pause the radar loop, tap to pause").assertExists()
         ui.onNodeWithText("Radar, 5 minutes ago").assertIsDisplayed()
     }
+
+    /** The play toggle drives the ticker: the frame steps off the newest one it opened on, the loop runs on and
+     *  stands back on it, and toggle-off stops it standing (design 4.9, review fix 1). */
+    @Test fun thePlayToggleDrivesTheTicker() {
+        show(6, animated = true)
+        ui.onNodeWithContentDescription("Radar frame, frame 13 of 13. Drag or tap to choose the frame.").assertIsDisplayed()
+        ui.mainClock.autoAdvance = false // step the ticker by hand, in virtual time
+        ui.onNodeWithContentDescription("Play the radar loop, tap to play").performClick()
+        // The toggle drives the ticker: the frame steps off the newest one the layer opened on.
+        until("the frame to step off the newest") { shownFrame() != 13 }
+        // The loop runs on and stands back on the newest frame, the start it set from.
+        until("the loop to stand on the newest again") { shownFrame() == 13 }
+        // Toggle-off stops the ticker, so the frame stands where the loop left it.
+        ui.onNodeWithContentDescription("Pause the radar loop, tap to pause").performClick()
+        settle()
+        val stood = shownFrame()
+        repeat(6) { ui.mainClock.advanceTimeBy(RADAR_TICK_MS); settle() }
+        assertEquals("toggle-off stops the ticker", stood, shownFrame())
+    }
+
+    /** The frame the scrubber stands on, as the screen reader describes it. */
+    private fun shownFrame(): Int =
+        (1..13).lastOrNull { ui.onAllNodesWithContentDescription("Radar frame, frame $it of 13. Drag or tap to choose the frame.").fetchSemanticsNodes().isNotEmpty() } ?: 0
+
+    /** Steps virtual time on a tick at a time until [cond] holds, the ticker's delays falling due as it goes. */
+    private fun until(what: String, cond: () -> Boolean) {
+        repeat(60) { ui.mainClock.advanceTimeBy(RADAR_TICK_MS); settle(); if (cond()) return }
+        fail("waited for $what")
+    }
+
+    /** Lets the recompositions and the ticker's resumed steps settle before the next step. */
+    private fun settle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)); ui.waitForIdle() }
 
     /** Past zoom 7 the server has no tile, so the layer shows the caption and asks for nothing (design 4.9, watchpoint 3). */
     @Test fun pastTheZoomLimitTheLayerSaysSoAndDrawsNothing() {

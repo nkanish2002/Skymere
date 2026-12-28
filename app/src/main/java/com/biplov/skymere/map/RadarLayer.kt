@@ -202,9 +202,14 @@ fun RadarLayer(
     var selected by remember(index, animations) { mutableStateOf(play.selected) }
     var playing by remember(index, animations) { mutableStateOf(play.playing) }
 
-    // The frames play in order at about two a second when the play control says so (design 4.9); with the animations off nothing ticks, and the newest frame stands still.
+    // The frames play in order when the play control says so (design 4.9): the toggle drives the ticker, which
+    // steps the playback and loops back to the oldest frame at the end, and toggle-off stops it. With the
+    // animations off nothing ticks, and the newest frame stands still.
     LaunchedEffect(playing, animations, index) {
-        while (playing && animations && frames.size > 1) { delay(RADAR_TICK_MS); play.tick(); selected = play.selected }
+        play.playing = playing
+        try {
+            while (playing && animations && frames.size > 1) { delay(RADAR_TICK_MS); play.tick(); selected = play.selected }
+        } finally { play.playing = false }
     }
 
     val frame = frames.getOrNull(selected)
