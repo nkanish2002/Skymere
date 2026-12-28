@@ -16,6 +16,9 @@ import java.util.Locale
  * is kept for 7 days, the least the tile policy allows. Only tiles that were on screen are kept, since the policy
  * forbids fetching ahead. The calls block, as the fetch does, so the map's loader calls from its own thread, and
  * the trimming of the files runs on the thread that stored the tile which crossed the limit.
+ *
+ * [dir] must be a directory of the tiles' own under the app's cache directory, such as `File(cacheDir, "tiles")`,
+ * because the trimming deletes the oldest files it finds there, whatever they are.
  */
 class TileCache(private val dir: File, private val fetch: (String) -> String = TileSource::fetch, private val now: () -> Long = System::currentTimeMillis, private val memory: Int = MEMORY, private val limit: Long = LIMIT) {
     /** A tile with what is known about how long it stays fresh and how to ask whether it changed. */
@@ -107,14 +110,29 @@ private class Answer(text: String) {
     val etag: String? get() = headers["etag"]
     val modified: String? get() = headers["last-modified"]
     /** False when the server forbids keeping the tile. */
-    val keeps: Boolean get() = headers["cache-control"]?.contains("no-store") != true
+    val keeps: Boolean get() = headers["cache-control"]?.let { has(it, "no-store") } != true
 
-    /** How long the server says the tile stays fresh, from `max-age` or else `Expires`, or null when it says nothing. */
+    /**
+     * How long the server says the tile stays fresh, from `max-age` or else `Expires`; 0 when the server says the
+     * tile must be checked each time it is used; null when it says nothing. A `max-age` that is not a number the
+     * clock can hold counts as nothing said, and one too long for the clock is cut down to [MOST], which no fetch
+     * outlives.
+     */
     fun life(now: Long): Long? {
-        headers["cache-control"]?.let { AGE.find(it)?.let { m -> return m.groupValues[1].toLong() * 1000 } }
+        headers["cache-control"]?.let { control ->
+            if (has(control, "no-cache")) return 0
+            AGE.find(control)?.let { m -> val seconds = m.groupValues[1].toLongOrNull() ?: return null; return if (seconds > MOST / 1000) MOST else seconds * 1000 }
+        }
         headers["expires"]?.let { try { return ZonedDateTime.parse(it, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now } catch (e: DateTimeException) { } }
         return null
     }
 
-    private companion object { val AGE = Regex("(?<![a-z])max-age=\"?(\\d+)") }
+    /** Whether [control] lists the directive [name]. The names are not case-sensitive. */
+    private fun has(control: String, name: String) = control.split(',').any { it.trim().startsWith(name, ignoreCase = true) }
+
+    private companion object {
+        val AGE = Regex("(?<![a-z])max-age=\"?(\\d+)", RegexOption.IGNORE_CASE)
+        /** The longest freshness kept: half the clock's range, so that added to the time of the fetch it stays inside it. */
+        const val MOST = Long.MAX_VALUE / 2
+    }
 }

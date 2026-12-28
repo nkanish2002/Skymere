@@ -45,6 +45,29 @@ class MapTileTest {
         clock = START; val silent = Tiles(control = null); val s = cache(silent); s.tile(2, 1, 1); hours(7 * 24); clock--; s.tile(2, 1, 1); assertEquals("fresh for 7 days when the server says nothing", 1, silent.asked.size); clock++; s.tile(2, 1, 1); assertEquals(2, silent.asked.size)
     }
 
+    /** A `max-age` too long for a number of the clock counts as nothing said, so the tile stays fresh for 7 days and nothing crashes. */
+    @Test fun aMaxAgeTooLongToBeANumberCountsAsNothingSaid() {
+        val t = Tiles(control = "Cache-Control: max-age=99999999999999999999999"); val c = cache(t); tile(c, 2, 1, 1); hours(7 * 24); clock--; tile(c, 2, 1, 1); assertEquals("fresh for 7 days", 1, t.asked.size); clock++; tile(c, 2, 1, 1); assertEquals(2, t.asked.size)
+    }
+
+    /** A `max-age` that is a number but too long for the clock is cut down to a time far ahead, and the tile is still kept and shown. */
+    @Test fun aMaxAgeTooLongForTheClockIsCutToAFarTime() {
+        val t = Tiles(control = "Cache-Control: max-age=999999999999999999"); val c = cache(t); val first = tile(c, 2, 1, 1); hours(100 * 366 * 24)
+        assertArrayEquals(first, tile(c, 2, 1, 1)); assertEquals("still fresh a century later", 1, t.asked.size)
+    }
+
+    /** The names of the directives are not case-sensitive: `Max-Age` is read as `max-age`. */
+    @Test fun aMaxAgeInUpperCaseIsRead() {
+        val t = Tiles(control = "Cache-Control: Max-Age=3600"); val c = cache(t); tile(c, 2, 1, 1); hours(1); clock--; tile(c, 2, 1, 1); assertEquals("fresh for an hour", 1, t.asked.size); clock++; tile(c, 2, 1, 1); assertEquals(2, t.asked.size)
+    }
+
+    /** `no-cache` has the tile asked about with its tag each time it is shown; the tile is kept on 304. */
+    @Test fun noCacheHasTheTileCheckedEachTimeItIsShown() {
+        val t = Tiles(control = "Cache-Control: no-cache"); val c = cache(t)
+        val first = tile(c, 2, 1, 1); clock++
+        assertArrayEquals(first, tile(c, 2, 1, 1)); assertEquals(2, t.asked.size); assertTrue(t.asked[1].lines().contains("If-None-Match: \"v1\"")); assertEquals("the body came once", 1, t.bodies)
+    }
+
     /** After the fresh time the tile is asked about with the tag and the time of the earlier answer; 304 keeps it and makes it fresh again. */
     @Test fun anExpiredTileIsAskedAboutWithItsTagAndKeptOnNotModified() {
         val t = Tiles(); val c = cache(t)
