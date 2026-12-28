@@ -10,7 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.*
+import com.biplov.skymere.map.TileCache
 import com.biplov.skymere.ui.App
+import java.io.IOException
+import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,7 +59,21 @@ class MapEntryTest : ScreenTest() {
         close(); shown = null; menu(count = 0) { fail("the line was pressed with no city") }; settle(); ui.onAllNodesWithText("Map of the weather").assertCountEquals(0)
     }
 
-    /** The credits page says what the map sends out and who the map's sources are: OpenStreetMap's tiles under
+    /** The activity's own screen keeps the map's state for the app, as production does. The S11 owner report had the line
+ *  close the menu and do nothing on the built app: MainActivity showed the app without the map's state, so the line's
+ *  answer went nowhere. Pressing the line there brings the page up over the scene, and back takes it down. */
+@Test fun theActivitysScreenOpensTheMapFromTheLine() {
+    val m = model(3); shown?.pause()?.stop()?.destroy(); shown = null
+    RuntimeEnvironment.setQualifiers(PHONE); val c = Robolectric.buildActivity(ComponentActivity::class.java).setup(); shown = c; val a = c.get()
+    a.setContent { CompositionLocalProvider(LocalInspectionMode provides true) { MainScreen(m, mapCache = TileCache(Files.createTempDirectory("mapentry").toFile(), { throw IOException("no network in tests") }), mapFetchIndex = { null }) } }; ui.waitForIdle()
+    ui.onNode(hasClickLabel("Choose a city")).performTouchInput { click() }; settle()
+    line().performClick(); settle()
+    ui.onNodeWithContentDescription("Temperature layer, tap to show").assertIsDisplayed()
+    a.onBackPressedDispatcher.onBackPressed(); settle()
+    ui.onAllNodesWithContentDescription("Temperature layer, tap to show").assertCountEquals(0)
+}
+
+/** The credits page says what the map sends out and who the map's sources are: OpenStreetMap's tiles under
      *  the Open Database License, and the radar of the past two hours on RainViewer's personal terms (design 4.8). */
     @Test fun theCreditsNameTheMapAndWhatItSends() {
         val a = app(model(1), open = false); settle(); tap(gear)
