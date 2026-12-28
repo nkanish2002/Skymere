@@ -1,14 +1,39 @@
 package com.biplov.skymere
 
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.biplov.skymere.BuildConfig
 import com.biplov.skymere.data.*
 import com.biplov.skymere.map.Bounds
 import com.biplov.skymere.map.Geo
+import com.biplov.skymere.map.RadarLayer
+import com.biplov.skymere.map.RadarPlayback
+import com.biplov.skymere.map.RadarTiles
+import com.biplov.skymere.map.coverageSaysNoRadar
 import org.json.JSONException
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.file.Files
+import java.time.Duration
 
 /** The radar index, its tile addresses under the zoom-7 cap, the MAP_RADAR tripwire, and the store's copy of the last index (design 2.2, 4.9, watchpoint 3). */
 class RadarTest {
@@ -131,5 +156,89 @@ class RadarTest {
         assertEquals("Radar, 10 minutes ago", Radar.ageText(frame, 1000L * 1000 + 10 * 60_000))
         assertEquals("Radar, 2 h ago", Radar.ageText(frame, 1000L * 1000 + 2 * 3_600_000))
         assertEquals("Radar, 2 days ago", Radar.ageText(frame, 1000L * 1000 + 2 * 86_400_000))
+    }
+
+    /** The playback state: it opens on the newest frame, steps and loops when playing, and stands still when not (design 4.9). */
+    @Test fun thePlaybackStepsAndLoopsAndStandsStill() {
+        val frames = List(13) { RadarFrame(1_000L + it * 600L, "/v2/radar/$it") }
+        val play = RadarPlayback(frames)
+        assertEquals("the map opens on the present", frames.last(), play.frame)
+        assertEquals("stopped, the frame does not step", frames.last(), play.tick())
+        assertEquals(frames.lastIndex, play.selected)
+        play.playing = true
+        assertEquals("a tick loops back to the oldest", frames.first(), play.tick()); assertEquals(0, play.selected)
+        play.select(5); assertEquals(5, play.selected)
+        play.select(99); assertEquals("cut back to the last", frames.lastIndex, play.selected)
+        play.select(-3); assertEquals("cut back to the first", 0, play.selected)
+        val still = RadarPlayback.still(frames)
+        assertFalse("with the animations off nothing plays", still.playing)
+        assertEquals("the newest frame stands still", frames.last(), still.frame)
+        assertTrue(RadarPlayback.still(emptyList<RadarFrame>()).frame == null)
+    }
+}
+
+/** The radar layer on screen: the credit the terms ask for, the scrubber and play control described, the caption past the zoom limit, and the newest frame standing still when the animations are off (design 4.9, watchpoint 3 and 11). */
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [35], qualifiers = PHONE)
+class RadarLayerTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private var act: ActivityController<*>? = null
+    @After fun close() { act?.pause()?.stop()?.destroy(); act = null }
+
+    /** The saved index, as captured LIVE=1: thirteen frames, the newest at unix second 1798441800. */
+    private val index = Radar.parse(javaClass.getResource("/api/radar-maps.json")!!.readText(), 1_798_442_127_000L)
+
+    private fun show(zoom: Int, animated: Boolean? = null, index: RadarIndex? = this.index, onCredit: () -> Unit = {}) {
+        act?.pause()?.stop()?.destroy() // one window at a time, so a test that shows twice does not see the first page
+        val s = Robolectric.buildActivity(ComponentActivity::class.java).setup(); act = s
+        // The tile fetch returns nothing, so no test opens the network: the captions and the controls are what these tests look at.
+        s.get().setContent { RadarLayer(Bounds(19.35, 18.80, 72.57, 73.17), zoom, index, RadarTiles(Files.createTempDirectory("radarlayer").toFile(), { null }), onCredit, animated = animated, now = 1_798_442_127_000L) }
+        ui.waitForIdle(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25)); ui.waitForIdle()
+    }
+
+    /** The coverage tile says "no radar here" when its middle is black, and unknown says nothing (design 4.9). */
+    @Test fun theCoverageTileTellsNoRadarFromNotRaining() {
+        assertNull(coverageSaysNoRadar(null))
+        assertEquals(true, coverageSaysNoRadar(android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }))
+        assertEquals(false, coverageSaysNoRadar(android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }))
+    }
+
+    /** The credit RainViewer asks for rides along whenever the radar is on, and its tap goes to the page (design 4.8, watchpoint 11). */
+    @Test fun theCreditRidesAlongAndItsTapGoesToThePage() {
+        val tapped = ArrayList<Unit>()
+        show(6, onCredit = { tapped += Unit })
+        ui.onNodeWithText("Weather data by RainViewer").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Weather data by RainViewer, tap to open rainviewer.com").assertExists().performClick()
+        assertEquals(1, tapped.size)
+    }
+
+    /** The scrubber and the play control are described for the screen reader, and the layer opens on the newest frame (watchpoint 11, design 4.9). */
+    @Test fun theScrubberAndThePlayControlAreDescribed() {
+        show(6, animated = true)
+        ui.onNodeWithContentDescription("Radar frame, frame 13 of 13. Drag or tap to choose the frame.").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play the radar loop, tap to play").assertExists().performClick()
+        ui.onNodeWithContentDescription("Pause the radar loop, tap to pause").assertExists()
+        ui.onNodeWithText("Radar, 5 minutes ago").assertIsDisplayed()
+    }
+
+    /** Past zoom 7 the server has no tile, so the layer shows the caption and asks for nothing (design 4.9, watchpoint 3). */
+    @Test fun pastTheZoomLimitTheLayerSaysSoAndDrawsNothing() {
+        show(8)
+        ui.onNodeWithText("Radar unavailable past this zoom").assertIsDisplayed()
+    }
+
+    /** With Android's animations off the newest frame stands still and there is nothing to play (design 4.9). */
+    @Test fun withTheAnimationsOffTheNewestFrameStandsStill() {
+        show(6, animated = false)
+        ui.onAllNodesWithText("Play").assertCountEquals(0)
+        ui.onNodeWithContentDescription("Radar frame, frame 13 of 13. Drag or tap to choose the frame.").assertIsDisplayed()
+        ui.onNodeWithText("Weather data by RainViewer").assertExists()
+    }
+
+    /** Without an index nothing is drawn and nothing is offered, since frames are never invented (design 4.7). */
+    @Test fun withoutAnIndexNothingIsDrawnOrOffered() {
+        show(6, index = null)
+        ui.onAllNodesWithText("Weather data by RainViewer").assertCountEquals(0)
+        ui.onAllNodesWithContentDescription("Play the radar loop, tap to play").assertCountEquals(0)
+        ui.onAllNodesWithText("Radar, 5 minutes ago").assertCountEquals(0)
     }
 }
