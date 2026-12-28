@@ -57,7 +57,7 @@ object TileSource {
         try {
             c.connectTimeout = 10_000; c.readTimeout = 15_000
             for (h in lines.drop(1)) c.setRequestProperty(h.substringBefore(": "), h.substringAfter(": "))
-            val out = StringBuilder(c.responseCode)
+            val out = StringBuilder().append(c.responseCode) // the number itself, not StringBuilder's capacity of that size
             for (name in KEPT) c.getHeaderField(name)?.let { out.append('\n').append(name).append(": ").append(it) }
             out.append("\n\n")
             if (c.responseCode == 200) out.append(String(read(c), Charsets.ISO_8859_1))

@@ -2,12 +2,16 @@ package com.biplov.skymere
 
 import com.biplov.skymere.map.TileCache
 import com.biplov.skymere.map.TileSource
+import com.sun.net.httpserver.HttpHandler
+import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 
 class MapTileTest {
     /** A tile server for the tests: it keeps every request it was asked and answers as a tile server does. */
@@ -149,5 +153,34 @@ class MapTileTest {
         val t = Tiles(); val c = cache(t); val first = tile(c, 2, 1, 1); hours(2); t.down = true
         assertArrayEquals(first, c.tile(2, 1, 1)); assertEquals(2, t.asked.size)
         assertNull("nothing to show", c.tile(2, 1, 2)); assertEquals(3, t.asked.size)
+    }
+
+    /** The real fetch against a tile server on this machine, which every other tile test forgoes by handing the
+     *  cache a fetcher of its own: [TileSource.fetch] writes the status code on the first line of its text, the
+     *  headers it keeps after, an empty line, then the tile's bytes as they came, and the cache reads such an answer
+     *  as a tile. The owner's run of the 1.3.0 build on an emulator found the first line never written: the text
+     *  was opened with `StringBuilder(responseCode)`, which sets a capacity instead of writing the number, so every
+     *  real answer began with an empty line, was refused as not an answer of the tile server, and no map tile
+     *  loaded, while the app said only "Map tiles did not load". */
+    @Test fun theRealFetchWritesAnAnswerTheCacheReads() {
+        val png = ByteArray(300) { (it + 32).toByte() }; val agents = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/", HttpHandler { e ->
+            agents += e.requestHeaders.getFirst("User-Agent")
+            val h = e.responseHeaders; h.set("ETag", "\"abc\""); h.set("Last-Modified", "Mon, 28 Dec 2026 00:00:00 GMT"); h.set("Cache-Control", "public, max-age=3600")
+            e.sendResponseHeaders(200, png.size.toLong()); e.responseBody.use { it.write(png) }
+        })
+        server.start()
+        try {
+            val online = TileSource.PATTERN.substringBefore("{z}"); val local = "http://127.0.0.1:${server.address.port}/" // the same request, asked of this machine
+            val answer = TileSource.fetch(TileSource.request(2, 1, 1).replace(online, local))
+            assertEquals("200", answer.substringBefore('\n'))
+            val head = answer.substringBefore("\n\n").lines(); assertTrue(head.contains("ETag: \"abc\"")); assertTrue(head.contains("Cache-Control: public, max-age=3600"))
+            assertArrayEquals(png, answer.substringAfter("\n\n").toByteArray(Charsets.ISO_8859_1))
+            assertEquals(listOf(TileSource.AGENT), agents)
+            val c = TileCache(Files.createTempDirectory("tiles").toFile(), { r -> TileSource.fetch(r.replace(online, local)) })
+            assertArrayEquals(png, tile(c, 2, 1, 1)); assertEquals("one more ask, for the cache", 2, agents.size)
+            assertArrayEquals(png, tile(c, 2, 1, 1)); assertEquals("fresh for an hour, so asked once", 2, agents.size)
+        } finally { server.stop(0) }
     }
 }
